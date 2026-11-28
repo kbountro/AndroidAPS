@@ -109,10 +109,10 @@ rise and scale (mean curves digitized from the paper's figures):
 | Fit | Effect half-life | R^2 | R^2 at 8 / 20 minutes |
 |---|---|---|---|
 | Lyumjev and Humalog, one half-life | 2.5 min (about 1.5-3.5) | 0.9985 | 0.996 / 0.990 |
-| Lyumjev alone | 1 min | 0.9993 | 0.997 / 0.992 |
+| Lyumjev alone | 1.5 min | 0.9994 | 0.997 / 0.992 |
 | Humalog alone | 3 min | 0.998 | 0.996 / 0.989 |
-| Each, from 20 or 30 minutes after the bolus only | 4-8 min | | |
-| Each, the rise changing linearly, or glucose shifted 2.5 minutes either way | 1-5 min | | |
+| Each, from 20 or 30 minutes after the bolus only | 3.5-8 min | | |
+| Each, the rise changing linearly, or glucose shifted 2.5 minutes either way | 0-5 min | | |
 
 Glucose turned down 10 minutes after the Lyumjev injection and 15-20 minutes after the Humalog one; a
 stage of 20 minutes or more cannot stop the rise that soon. The model uses 2.5 minutes. The same

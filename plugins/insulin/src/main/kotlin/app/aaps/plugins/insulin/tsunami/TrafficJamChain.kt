@@ -47,8 +47,8 @@ import kotlin.math.sinh
  * risen to 240 mg/dL during a basal suspension, glucose every 5 minutes, serum every 5 minutes for the first hour. The
  * glucose rise under way at the bolus continues at a constant rate and the insulin, one first-order stage from the
  * measured serum, bends it down, each arm with its own start, rise and scale: one half-life shared by both insulins
- * fits best at 2.5 min (about 1.5-3.5; Lyumjev alone 1 min, Humalog alone 3 min; fitted only from 20 or 30 minutes
- * after the bolus, 4-8 min). Glucose turned down 10 minutes after the Lyumjev injection and 15-20 minutes after the
+ * fits best at 2.5 min (about 1.5-3.5; Lyumjev alone 1.5 min, Humalog alone 3 min; fitted only from 20 or 30
+ * minutes after the bolus, 3.5-8 min). Glucose turned down 10 minutes after the Lyumjev injection and 15-20 minutes after the
  * Humalog one, too soon for a stage of 20 minutes or more. EFFECT_HALF_LIFE_MINUTES is that. Glucose clamps come out
  * slower: fitted from measured serum to the clamp's glucose infusion rate, 23.5-30 min for lispro in type 1 diabetes
  * (ITRR, Linnebjerg et al., Clin Pharmacokinet 2020; PDY12704, FDA review of Admelog), 23.5-30.5 min for aspart

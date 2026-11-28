@@ -25,6 +25,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -100,8 +101,11 @@ open class UnscentedKalmanFilterPlugin protected constructor(
     private val rMax = 225.0
     private val rEffMax = 400.0
 
-    // R adaptation window length for innovation statistics.
+    // R adaptation window length for innovation statistics, in 5-minute readings (see readings()).
     private val innovationWindow = 18
+
+    // Innovations needed before R adapts, in 5-minute readings (see readings()).
+    private val minAdaptationSamples = 12
 
     // Chi-squared based outlier detection (99.99% confidence, 1 DOF).
     private val chiSquaredThreshold = 15.13
@@ -111,7 +115,7 @@ open class UnscentedKalmanFilterPlugin protected constructor(
     private val maxGlucoseVariance = 400.0
     private val maxRateVariance = 4.0
 
-    // Innovation-based validation - detect parameter corruption.
+    // Innovation-based validation - detect parameter corruption. Samples in 5-minute readings (see readings()).
     private val innovationResetThreshold = 12.0
     private val innovationValidationSamples = 15
 
@@ -126,6 +130,22 @@ open class UnscentedKalmanFilterPlugin protected constructor(
     private val millisPerMinute = 1000.0 * 60.0
 
     private fun rateDamp(dt: Double): Double = exp(-dt / rateDecayTimeConstant)
+
+    // The windows counted in readings (innovationWindow, minAdaptationSamples, innovationValidationSamples)
+    // were tuned on 5-minute data. Scaled by the data's own cadence they span the same time with denser
+    // readings: 90 minutes of innovations, not 18 minutes, at a 1-minute cadence, which also keeps a few
+    // minutes of sensor artifact from tipping the reset check. The 3-reading sign memory for inflating Q stays
+    // in readings: scaled up it inflated Q more often, with no better tracking. Set per smooth() call.
+    private var readingsPerFiveMinutes = 1.0
+
+    private fun readings(fiveMinuteReadings: Int): Int = (fiveMinuteReadings * readingsPerFiveMinutes).roundToInt()
+
+    /** The median gap between consecutive readings, in minutes ([data] newest first); 5 with fewer than two readings. */
+    private fun typicalGapMinutes(data: List<InMemoryGlucoseValue>): Double {
+        if (data.size < 2) return 5.0
+        val gaps = (0 until data.size - 1).map { (data[it].timestamp - data[it + 1].timestamp) / millisPerMinute }
+        return gaps.sorted()[gaps.size / 2]
+    }
 
     // ============================================================
     // DATA STRUCTURES
@@ -332,7 +352,7 @@ open class UnscentedKalmanFilterPlugin protected constructor(
             return true
         }
 
-        if (innovations.size >= innovationValidationSamples) {
+        if (innovations.size >= readings(innovationValidationSamples)) {
             val avgInnovation = innovations.average()
             if (avgInnovation > innovationResetThreshold) {
                 aapsLogger.info(
@@ -393,8 +413,7 @@ open class UnscentedKalmanFilterPlugin protected constructor(
         // meant to help with. Scaling the bound to the data's own typical gap keeps today's
         // 5-minute behavior identical (typicalGap~5 -> minGap~2.0, unchanged) while admitting a
         // ~1-minute cadence as normal (typicalGap~1 -> minGap~0.5).
-        val typicalGap = gaps.sorted().let { it[it.size / 2] }
-        val minGap = (typicalGap * 0.4).coerceIn(0.5, 2.0)
+        val minGap = (typicalGapMinutes(data) * 0.4).coerceIn(0.5, 2.0)
         val segments = mutableListOf<DataSegment>()
         var segmentStart = 0
 
@@ -414,6 +433,7 @@ open class UnscentedKalmanFilterPlugin protected constructor(
     }
 
     private fun smoothInternal(data: MutableList<InMemoryGlucoseValue>): MutableList<InMemoryGlucoseValue> {
+        readingsPerFiveMinutes = (5.0 / typicalGapMinutes(data)).coerceIn(1.0, 5.0)
         val reset = shouldResetLearning(data[0].timestamp)
         if (reset) {
             resetLearning()
@@ -577,7 +597,7 @@ open class UnscentedKalmanFilterPlugin protected constructor(
             val mahalSqEff = (innovation * innovation) / innovationVarianceEff
 
             predVarHistory.addFirst(pPredEff[0])
-            if (predVarHistory.size > innovationWindow) predVarHistory.removeLast()
+            while (predVarHistory.size > readings(innovationWindow)) predVarHistory.removeLast()
 
             update(xPredEff, pPredEff, z, rEff, x, p)
             trackInnovation(innovation, innovationVarianceEff)
@@ -637,8 +657,8 @@ open class UnscentedKalmanFilterPlugin protected constructor(
         innovations.addFirst(normalizedSq)
         rawInnovationVariance.addFirst(rawSq)
 
-        if (innovations.size > innovationWindow) innovations.removeLast()
-        if (rawInnovationVariance.size > innovationWindow) rawInnovationVariance.removeLast()
+        while (innovations.size > readings(innovationWindow)) innovations.removeLast()
+        while (rawInnovationVariance.size > readings(innovationWindow)) rawInnovationVariance.removeLast()
     }
 
     private fun adaptMeasurementNoise(
@@ -646,7 +666,7 @@ open class UnscentedKalmanFilterPlugin protected constructor(
         innovations: ArrayDeque<Double>,
         rawSq: ArrayDeque<Double>
     ): Double {
-        if (innovations.size < 12 || predVarHistory.isEmpty()) return currentR
+        if (innovations.size < readings(minAdaptationSamples) || predVarHistory.isEmpty()) return currentR
 
         fun trimmedMean(v: List<Double>, trim: Double = 0.20): Double {
             if (v.isEmpty()) return 0.0

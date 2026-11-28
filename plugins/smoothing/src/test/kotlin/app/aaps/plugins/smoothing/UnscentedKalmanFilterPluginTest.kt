@@ -72,6 +72,18 @@ class UnscentedKalmanFilterPluginTest {
     }
 
     @Test
+    fun aFewMinutesOfSensorArtifactInOneMinuteDataDoNotResetLearning() {
+        // Two hours of 1-minute readings around 200 mg/dL with a 4-minute sensor artifact (falling 115-160 mg/dL)
+        // ten minutes ago, smoothed again a minute later as the next data load does. The reset check averages the
+        // newest innovations: over 15 readings, as tuned for 5-minute data, the artifact alone tipped it and wiped
+        // the learned noise; over the same 75 minutes of 1-minute readings it doesn't.
+        ukf.smooth(withArtifact(series(newest = T0, count = 120, stepMinutes = 1), minutesAgo = 10))
+        ukf.smooth(withArtifact(series(newest = T0 + MIN, count = 120, stepMinutes = 1), minutesAgo = 11))
+
+        verify(sp, never()).putInt("ukf_session_id", 2)
+    }
+
+    @Test
     fun genuineBackwardJumpStillResetsLearning() {
         ukf.smooth(series(newest = T0, count = 60, stepMinutes = 1))
         ukf.smooth(series(newest = T0 - 60 * MIN, count = 60, stepMinutes = 1))
@@ -126,6 +138,13 @@ class UnscentedKalmanFilterPluginTest {
 
     private fun copyOf(values: List<InMemoryGlucoseValue>): MutableList<InMemoryGlucoseValue> =
         values.map { InMemoryGlucoseValue(timestamp = it.timestamp, value = it.value) }.toMutableList()
+
+    /** [data] (newest first) raised by 80 mg/dL, with the 4 readings from [minutesAgo] on falling 115, 150, 160 and 45 mg/dL. */
+    private fun withArtifact(data: MutableList<InMemoryGlucoseValue>, minutesAgo: Int): MutableList<InMemoryGlucoseValue> {
+        data.forEach { it.value += 80.0 }
+        listOf(115.0, 150.0, 160.0, 45.0).forEachIndexed { k, drop -> data[minutesAgo - k].value -= drop }
+        return data
+    }
 
     // Slowly rising line (0.5 mg/dL/min) with +/-2 mg/dL alternating noise, newest first.
     private fun series(newest: Long, count: Int, stepMinutes: Int): MutableList<InMemoryGlucoseValue> =
