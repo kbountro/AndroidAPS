@@ -5,7 +5,7 @@ This is the "Lyumjev U100 (Tsunami Traffic Jam)" insulin model, built around one
 There's another implementation of this idea on branch `AAPS_dev_TsunamiMods` (one curve
 per dose, rather than the shared tanks below) — see its own README. The present method tackles the problem of activity curve's discontinuity: here activity never jumps, neither when a dose is given nor when the rates are re-evaluated (see below).
 
-Traffic Jam is inspired by piecycle's Tsunami PD model (https://github.com/piecycle/tsunami), which adapts the absorption rate based solely on the individual dose. This branch started as an expansion of that model, but the target curve itself has since changed: the absorption constants are fitted to serum insulin from two pump studies, not to clamp activity curves, and the effect stage comes from a study that measured serum insulin and blood glucose together after correction boluses (see "Absorption rates and the fit"). On a settled pump site the depot's half-life is 10.2 minutes with up to 5U in it, so most of a dose's timing comes from its time in the blood (half-life 50.9 minutes); the delay to its effect is short (2.5 minutes), and crowding acts only while more than 5U waits at the site, adding minutes. A lone 1U bolus's activity peaks at 44 minutes with the default 8-minute CGM lag (34 without), and 1 - IOB/dose reaches 0.9 after 198 minutes (189 without).
+Traffic Jam is inspired by piecycle's Tsunami PD model (https://github.com/piecycle/tsunami), which adapts the absorption rate based solely on the individual dose. This branch started as an expansion of that model, but the target curve itself has since changed: the absorption constants are fitted to serum insulin from two pump studies, not to clamp activity curves, and the effect stage comes from a study that measured serum insulin and blood glucose together after correction boluses (see "Absorption rates and the fit"). On a settled pump site the depot's half-life is 10.4 minutes with up to 5U in it, so most of a dose's timing comes from its time in the blood (half-life 49.6 minutes); the delay to its effect is short (2.5 minutes), and crowding acts only while more than 5U waits at the site, adding minutes. A lone 1U bolus's activity peaks at 45 minutes with the default 8-minute CGM lag (34 without), and 1 - IOB/dose reaches 0.9 after 194 minutes (186 without).
 
 ## How it works
 
@@ -17,7 +17,7 @@ SMB enters as the pump gives it, in small pulses (see "Micro-doses"). Reported I
 left across all stages; reported activity is the rate at which the last stage empties.
 
 Only the depot crowds: above about 5U, the more insulin sits in it, the slower it empties. Plasma
-(half-life 50.9 minutes) and effect (half-life 2.5 minutes) are the body's and drain at fixed rates
+(half-life 49.6 minutes) and effect (half-life 2.5 minutes) are the body's and drain at fixed rates
 that nothing changes, not even the speed setting. The depot's rate is re-evaluated at every whole
 minute and right after every bolus (at the bolus's site), from the insulin then in the depot, and held
 in between. Boluses, SMBs, extended boluses and delivered basal (the profile rate, temp basals and
@@ -26,14 +26,14 @@ earlier dose still in the depot, and the insulin already there slows the bolus. 
 one infusion site: insulin given before a cannula/site change never crowds insulin given after it. How
 strongly doses crowd each other is a setting, the dose interaction (see "Dose interaction" below); at
 its default of 1 they all share one rate, as described here. With the fitted constants (below) the
-depot's rate on a settled site is 0.0683 per minute (half-life 10.2 minutes) with anything up to 5.0U
-in the depot, 0.0471 with 10U (14.7 minutes) and 0.0323 with 20U (21.5 minutes). The 5U is all the
+depot's rate on a settled site is 0.0667 per minute (half-life 10.4 minutes) with anything up to 5.1U
+in the depot, 0.0457 with 10U (15.2 minutes) and 0.0308 with 20U (22.5 minutes). The 5U is all the
 insulin in the depot together, however many doses it came from, but the depot empties fast enough that
 SMBs and basal alone seldom get there: the 12-SMB cascade further below holds at most 2.1U, and
-keeping 5U in the depot takes more than about 20 U/h for a while on a settled site (10 U/h on a new
+keeping 5U in the depot takes more than about 20 U/h for a while on a settled site (6 U/h on a new
 one). Below it they absorb at the top rate and slow nothing.
 
-A new infusion site absorbs more slowly: at the new-site speed (0.48 by default) right after the
+A new infusion site absorbs more slowly: at the new-site speed (0.31 by default) right after the
 change, rising to full speed over the new-site ramp, 48 hours by default (see "Site age" below).
 
 A new dose goes into the depot, and the depot's rate is re-evaluated right after it with the dose
@@ -55,8 +55,9 @@ Lyumjev in two studies, all six curves together, each study's mean curves digiti
   infusion set, as a single-wave bolus (1.5 U/min) and a dual-wave one (half at 1.5 U/min, half over
   3 hours);
 - Leohr et al. (Diabetes Obes Metab 2024;26:215), the Lyumjev arm, on MiniMed 640G pumps: a 7.4U
-  bolus (the paper's geometric mean) with the basal running on day 1 of a treatment period, and the
-  fall of serum insulin after the basal was suspended on day 2.
+  bolus (the paper's geometric mean), a rapid single wave (15 U/min, per the trial's protocol), with
+  the basal running on day 1 of a treatment period, and the fall of serum insulin after the basal was
+  suspended on day 2.
 
 The pump's delivery is replayed as it was given: boluses in 0.05U pulses, a minute of pulses at a
 time, and the basal and the square wave a dose a minute, all of it in one depot (dose interaction 1,
@@ -73,27 +74,41 @@ per study. The doses the reports leave out are worked out from the reports' own 
 
 Leohr plots the suspension only as the change from a level it doesn't give (it falls 50 pmol/L in 3
 hours, more than the 46 pmol/L the basal held before day 1's bolus), so the suspension counts by its
-shape, its starting level fitted. Leohr's site gets a day-1 speed of its own, day 2 a day further
-along the 48-hour ramp.
+shape, its starting level fitted.
 
-Fitted (masses in U, rates per minute, a day-3 site at speed 1): the depot's rate is min(0.16463769 *
-D^-0.54393754, 0.06827318), D the depot mass: 0.0683 per minute (half-life 10.2 minutes) while the
-depot holds less than 5.0U, slower above. The plasma half-life is 50.9 minutes, and ITSC's day 1
-absorbs at 0.48 times day 3's speed (Leohr's day 1 at 0.60). The previous constants, a power law with
-no cap fitted to ITSC alone with a 10U bolus assumed (R^2 there 0.993 / 0.986 on day 1, 0.983 / 0.972
-on day 3), fit the six curves worse, and so does that power law refitted to them:
+The sites' ages come from the two trials' protocols (ITSC NCT03056456, Leohr NCT04276207): each
+infusion set went in the evening before day 1, so ITSC's day-1 bolus came about 12 hours after
+insertion and its day-3 bolus about 60, Leohr's bolus about 15 hours after and its suspension about
+33.5. One start speed at insertion, rising linearly to full speed over the 48-hour ramp, gives each
+curve its site's speed. Neither study measured a site younger than 12 hours, so a site's first hours
+are the ramp's straight line drawn back.
 
-| Law, fitted to the six curves | Weighted error | ITSC single wave, day 1 / day 3 | ITSC dual wave, day 1 / day 3 | Leohr bolus | Leohr suspension |
+Fitted (masses in U, rates per minute, a settled site at speed 1): the depot's rate is
+min(0.16845118 * D^-0.56700878, 0.06670178), D the depot mass: 0.0667 per minute (half-life 10.4
+minutes) while the depot holds less than 5.1U, slower above. The plasma half-life is 49.6 minutes and
+the start speed 0.31: 0.48 by ITSC's day-1 bolus, 0.53 by Leohr's, full speed by ITSC's day 3.
+Fitting the ramp as well, or each study's day-1 speed on its own, fits hardly better. The previous
+constants, a power law with no cap fitted to ITSC alone with a 10U bolus assumed (R^2 there 0.993 /
+0.986 on day 1, 0.983 / 0.972 on day 3), fit the six curves worse (only the scales and the start
+speed fitted), and so does that power law refitted to them:
+
+| Fitted to the six curves | Weighted error | ITSC single wave, day 1 / day 3 | ITSC dual wave, day 1 / day 3 | Leohr bolus | Leohr suspension |
 |---|---|---|---|---|---|
-| Capped (the model) | 0.0054 | 0.993 / 0.985 | 0.988 / 0.971 | 0.988 | 0.984 |
-| Power law, no cap, refitted: 0.0702 * D^-0.0608, plasma 50.7 | 0.0063 | 0.992 / 0.980 | 0.982 / 0.970 | 0.990 | 0.980 |
-| Previous constants: 0.11391363 * D^-0.32231826, plasma 51.5 | 0.0089 | 0.994 / 0.982 | 0.987 / 0.979 | 0.978 | 0.924 |
+| Capped, start 0.31, 48-hour ramp (the model) | 0.0051 | 0.993 / 0.984 | 0.989 / 0.972 | 0.991 | 0.984 |
+| Capped, the ramp fitted too: 60 hours from 0.35 | 0.0050 | 0.993 / 0.984 | 0.990 / 0.972 | 0.991 | 0.986 |
+| Capped, each study's day 1 at its own speed (ITSC 0.48, Leohr 0.55) | 0.0050 | 0.993 / 0.985 | 0.989 / 0.972 | 0.992 | 0.985 |
+| Power law, no cap, refitted: 0.0691 * D^-0.067, plasma 49.3 | 0.0061 | 0.992 / 0.980 | 0.984 / 0.970 | 0.992 | 0.979 |
+| Previous constants: 0.11391363 * D^-0.32231826, plasma 51.5 | 0.0084 | 0.994 / 0.982 | 0.987 / 0.978 | 0.985 | 0.924 |
 
-The weighted error sums each curve's squared residuals over its range; the other columns are R^2. With
-the two basal rates fitted instead of worked out, the capped law picks 0.63 and 0.74 U/h and still
-fits best (0.0052, against 0.0061 for the refitted power law). On the month's meal-free nights (below)
-the three explain glucose about equally well at the default settings, so the choice rests on the serum
-curves.
+The weighted error sums each curve's squared residuals over its range; the other columns are R^2. The
+fitted ramp ends exactly at ITSC's day-3 bolus, the longest ramp that leaves that site at full speed,
+so these curves don't pin the ramp down; the model keeps 48 hours. With the two basal rates fitted
+instead of worked out, the capped law picks 0.65 and 0.61 U/h and still fits best (0.0051, against
+0.0060 for the refitted power law). The capped law's first fit, before the site ages and with Leohr's
+bolus replayed at 1.5 U/min, was min(0.16463769 * D^-0.54393754, 0.06827318) with a plasma half-life
+of 50.9 minutes and day 1 taken as the site change (start 0.48). On the month's meal-free nights
+(below) the model, the refitted power law and the previous constants explain glucose about equally
+well at the default settings, so the choice rests on the serum curves.
 
 The effect stage is the delay from insulin in the blood to its effect on blood glucose: the same for
 every insulin lispro product and every route once the insulin is in the blood. It is fitted from
@@ -171,8 +186,9 @@ so the model keeps one depot and one effect stage.
 Minutes until 1 - IOB/dose of a lone bolus reaches 0.5 / 0.9, and its activity peak (nothing else in
 the system, no basal, absorption speed 1.0, a settled site, the default dose interaction of 1, the
 bolus in 0.05U pulses at 1.5 U/min, whole curve). Up to 5U the doses differ only by the time the pump
-takes to give them. The last two columns are earlier versions': the previous constants (with the
-2.5-minute effect stage, the default CGM lag and the same pulses; with the 20-minute effect stage
+takes to give them. The capped law's first fit gave 1U 79 / 198 and a peak at 44 with the default lag.
+The last two columns are earlier versions': the previous constants (the power law before the cap, with
+the 2.5-minute effect stage, the default CGM lag and the same pulses; with the 20-minute effect stage
 before that, 1U gave 98 / 223 and a peak at 62, with the 8-minute one 80 / 199 and 45, and with the
 plasma stage held at 44 minutes 75 / 177 and 47), and the clamp fit before those (crowded depot and
 transit, a 5.3-minute active stage, fitted to the report's clamp activity curves; no CGM lag, the
@@ -180,13 +196,13 @@ bolus whole):
 
 | Dose | No CGM lag | CGM lag 8 minutes (default) | Previous constants, lag 8 | Clamp fit |
 |------|------------|-----------------------------|---------------------------|-----------|
-| 0.1U | 71 / 189, peak 34 | 79 / 198, peak 44 | 67 / 187, peak 29 | 55 / 97 |
-| 0.3U | 71 / 189, peak 34 | 79 / 198, peak 44 | 68 / 188, peak 30 | 68 / 121 |
-| 1U   | 71 / 189, peak 34 | 79 / 198, peak 44 | 71 / 191, peak 34 | 86 / 155 |
-| 3U   | 72 / 190, peak 35 | 80 / 199, peak 45 | 75 / 194, peak 39 | 108 / 195 |
-| 5U   | 72 / 191, peak 35 | 81 / 199, peak 46 | 77 / 196, peak 43 | 120 / 217 |
-| 10U  | 75 / 194, peak 39 | 83 / 202, peak 49 | 81 / 201, peak 49 | |
-| 20U  | 83 / 201, peak 49 | 91 / 210, peak 59 | 88 / 208, peak 57 | |
+| 0.1U | 70 / 185, peak 34 | 78 / 194, peak 44 | 67 / 187, peak 29 | 55 / 97 |
+| 0.3U | 70 / 185, peak 34 | 78 / 194, peak 44 | 68 / 188, peak 30 | 68 / 121 |
+| 1U   | 70 / 186, peak 34 | 78 / 194, peak 45 | 71 / 191, peak 34 | 86 / 155 |
+| 3U   | 71 / 186, peak 35 | 79 / 195, peak 45 | 75 / 194, peak 39 | 108 / 195 |
+| 5U   | 71 / 187, peak 36 | 80 / 195, peak 46 | 77 / 196, peak 43 | 120 / 217 |
+| 10U  | 74 / 190, peak 39 | 83 / 198, peak 49 | 81 / 201, peak 49 | |
+| 20U  | 82 / 198, peak 50 | 90 / 206, peak 59 | 88 / 208, peak 57 | |
 
 The clamp fits used the clamp curves of 7, 15 and 30U injections, normalized to unit area. Those
 curves come from healthy subjects, whose glucose infusion rate saturates (above), so the 30U curve
@@ -198,11 +214,11 @@ before that a crowded active stage (K1_B0 0.01617986, K1_B1 -0.03676295, KE_E0 0
 held per dose (0.032072, -0.303093, KE 0.0315818; raw EPAR 0.044874, -0.339993, KE 0.0170232), and a
 depot-only version (0.069092 * M^-0.596593, K2 0.031796, KE ln(2)/44).
 
-The engine drops a dose 480 minutes after it is given. With the default 8-minute CGM lag, 0.22% of a
-1U bolus and 0.28% of 30U are still on board by then at speed 1 on a settled site; 0.29-0.46% at speed
-0.5 or on a new site; 0.70-1.71% at speed 0.5 on a new site. Only at the lowest settings does it
-matter: at speed 0.2 with a new-site speed of 0.2 (a depot half-life of over 4 hours), 26% of 1U and
-55% of 30U.
+The engine drops a dose 480 minutes after it is given. With the default 8-minute CGM lag, 0.18% of a
+1U bolus and 0.24% of 30U are still on board by then at speed 1 on a settled site; 0.25-0.81% at speed
+0.5 or on a new site; 1.85-5.66% at speed 0.5 on a new site. At the lowest settings it matters most:
+at speed 0.2 with a new-site speed of 0.2 (a depot half-life of over 4 hours), 27% of 1U and 56% of
+30U.
 
 The plots below were generated with the depot-only version's constants and have not been
 regenerated yet.
@@ -225,20 +241,21 @@ the pump study's did on day 3 of the infusion set. It's a direct multiplier appl
 ## Site age
 
 A preference (Insulin settings → Absorption Speed, New Site Speed and Ramp, Dose Interaction, CGM Lag, Pulse Size and Bolus Speed → New Site Speed,
-`DoubleKey.InsulinTrafficJamSiteStartSpeed`, range 0.2-1.0, default 0.48) sets how fast a new
+`DoubleKey.InsulinTrafficJamSiteStartSpeed`, range 0.2-1.0, default 0.31) sets how fast a new
 infusion site absorbs, as a share of a settled site's speed. Right after a cannula/site change
 (`TE.Type.CANNULA_CHANGE`) the site absorbs at this share of the absorption speed, rising linearly to
-the full absorption speed over the new-site ramp: the pump study's day 1 against its day 3, two days
-apart, by default. 1.0 turns it off.
+the full absorption speed over the new-site ramp. The default is the speed at insertion fitted to both
+pump studies, whose sites were 12 to 60 hours old when measured (see "Absorption rates and the fit");
+12 hours in, a site absorbs at 0.48. 1.0 turns it off.
 
 Another preference (Insulin settings → Absorption Speed, New Site Speed and Ramp, Dose Interaction, CGM Lag, Pulse Size and Bolus Speed → New Site Ramp,
 `DoubleKey.InsulinTrafficJamSiteRamp`, range 1-168 hours, default 48) sets the ramp: how many hours a
-new site takes to reach the full absorption speed, how long the pump takes to settle the area. 48 is
-the pump study's day 1 to its day 3.
+new site takes to reach the full absorption speed, how long the pump takes to settle the area. With 48
+the pump studies fit about as well as with a fitted ramp, which ends at their oldest site (60 hours).
 
 A bolus given right at a site change, with the defaults, no basal: 1U reaches 1 - IOB/dose of 0.5 /
-0.9 after 96 / 220 minutes and peaks at 60 (24 hours after the change 85 / 204 and 50; settled 79 /
-198 and 44); 3U 97 / 220 and 60 (85 / 205 and 51; settled 80 / 199 and 45).
+0.9 after 111 / 243 minutes and peaks at 72 (24 hours after the change 87 / 204 and 53; settled 78 /
+194 and 45); 3U 112 / 244 and 73 (87 / 205 and 53; settled 79 / 195 and 45).
 
 Every site is independent of the others. Insulin given before a cannula/site change stays at the old
 site: it never crowds insulin given after the change, nor is crowded by it, and keeps absorbing at the
@@ -294,7 +311,7 @@ at minutes 0, 10, 20, 35, 45, 60, 75, 90, 105, 120, 140 and 160; Python replica,
 lag, settled site, each SMB in 0.05U pulses at 1.5 U/min) never has more than 1.8U in the depot (2.1U
 on a 1 U/h basal), below the 5U where crowding starts. So it absorbs the same at every dose
 interaction and on any basal rate: its delivered insulin minus IOB reaches 50% / 90% of 7.85U after
-159.8 / 284.9 minutes, as when every pulse absorbs alone. The previous constants crowded it: at a dose
+159.8 / 281.6 minutes, as when every pulse absorbs alone. The previous constants crowded it: at a dose
 interaction of 1 those points came 0.13 / 3.80 minutes later (0.19 / 5.78 on a 1 U/h basal), with up
 to 1.98% of 7.85U more on board. With the 20-minute effect stage before that they gave 3.76 / 3.80
 minutes and 1.75%, with the 8-minute one 0.13 / 3.80 minutes and 1.92%, and with the plasma held at 44
@@ -303,25 +320,25 @@ crowded, gave 46.5 / 68.9 minutes and 23.2% against the same SMBs taken whole, o
 
 Crowding, and with it the dose interaction, matters only while more than 5U is in the depot, which in
 practice takes a bolus of more than 5U, alone or on top of insulin still there; smaller doses together
-seldom stay above 5U for long (3U and 3U given at once reach 5.8U and add at most 0.006U to IOB). A
+seldom stay above 5U for long (3U and 3U given at once reach 5.8U and add at most 0.005U to IOB). A
 single bolus, minutes until 1 - (its own IOB)/dose reaches 0.5 / 0.9, and its activity peak (DI: dose
 interaction; Python replica, default 8-minute CGM lag, settled site, the bolus in 0.05U pulses at 1.5
 U/min, no basal unless stated):
 
 | Dose | DI 1 (default) | DI 0.5 | DI 0 | DI 1, on 1 U/h | Previous constants, DI 1 |
 |---|---|---|---|---|---|
-| 5U | 81 / 199, peak 46 | 81 / 199, peak 46 | 81 / 199, peak 46 | 81 / 199, peak 46 | 77 / 196, peak 43 |
-| 8U | 82 / 201, peak 47 | 82 / 200, peak 47 | 82 / 200, peak 47 | 82 / 201, peak 48 | 80 / 199, peak 47 |
-| 10U | 83 / 202, peak 49 | 83 / 202, peak 48 | 82 / 201, peak 48 | 84 / 202, peak 49 | 81 / 201, peak 49 |
-| 15U | 87 / 206, peak 54 | 86 / 204, peak 52 | 84 / 203, peak 49 | 88 / 206, peak 54 | 85 / 205, peak 53 |
-| 20U | 91 / 210, peak 59 | 88 / 207, peak 55 | 86 / 204, peak 51 | 91 / 210, peak 60 | 88 / 208, peak 57 |
+| 5U | 80 / 195, peak 46 | 80 / 195, peak 46 | 80 / 195, peak 46 | 80 / 195, peak 46 | 77 / 196, peak 43 |
+| 8U | 81 / 197, peak 48 | 81 / 197, peak 47 | 81 / 196, peak 47 | 81 / 197, peak 48 | 80 / 199, peak 47 |
+| 10U | 83 / 198, peak 49 | 82 / 198, peak 48 | 81 / 197, peak 48 | 83 / 199, peak 50 | 81 / 201, peak 49 |
+| 15U | 86 / 202, peak 54 | 85 / 201, peak 52 | 83 / 199, peak 50 | 87 / 203, peak 55 | 85 / 205, peak 53 |
+| 20U | 90 / 206, peak 59 | 88 / 203, peak 56 | 85 / 201, peak 51 | 91 / 207, peak 60 | 88 / 208, peak 57 |
 
 At DI 0 the larger boluses still come later, by the time the pump takes to give them (20U: 13
 minutes). A smaller bolus on its own is the same at every dose interaction and on any basal rate (1U:
-79 / 198, peak 44).
+78 / 194, peak 45).
 
 A basal rate started with no insulin on board (rate/60 U delivered at the end of every minute) reaches
-50% / 90% of its steady-state activity after 80 / 199 minutes, at 0.5 and 1 U/h alike.
+50% / 90% of its steady-state activity after 79 / 195 minutes, at 0.5 and 1 U/h alike.
 
 Below 1 the shared branches are the engine run at 1, one pool per category for all doses, and the
 individual branches come from each amount's isolated curve, tabulated once on a 1-minute grid (the
@@ -369,7 +386,7 @@ stage, at the fixed rate kc = 1/lag:
 Every dose's activity is then delayed and smoothed by about the lag, to when the CGM can see it,
 and C, effect that has happened in the blood but not yet on the CGM, counts as insulin on board. A
 dose's total effect is unchanged. A lone 1U bolus's activity peaks at 34 minutes with no lag, 40 at 5
-minutes, 44 at 8 and 50 at 12 (Python replica). Insulin still enters the depot at its real time, so
+minutes, 45 at 8 and 50 at 12 (Python replica). Insulin still enters the depot at its real time, so
 crowding, treatment times and the SMB interval are untouched. The lag is the sensor's, not the
 insulin's, so the speed setting doesn't scale it. The default of 8 minutes is a typical sensor delay
 plus smoothing; 0 removes the stage.
@@ -412,7 +429,7 @@ one dose (37 / 49 ms; JVM on the cloud test machine, not a phone); treating ever
 its own takes 61-77 ms. Over a month of closed-loop history, at speeds 0.8-1.4 and dose interactions
 0.1-1 with an 8-minute CGM lag, the chunked activity stays within 0.004 U/h of the pulse-by-pulse one
 (checked with the earlier 8-minute effect stage and the previous constants). In the Python replica, on
-a 1 U/h basal at speed 1, a bolus's largest gap is now 0.0003 U/h for 3U and 0.0030 for 6U, against
+a 1 U/h basal at speed 1, a bolus's largest gap is now 0.0004 U/h for 3U and 0.0030 for 6U, against
 0.0043 and 0.0063 with the previous constants and the 2.5-minute effect stage.
 
 A bolus still counts whole as insulin on board from its timestamp: the pulses still to come are on
@@ -421,7 +438,7 @@ the full amount), so a loop run during a long bolus still counts all of it. The 
 interval (`lastBolusTime`) use the bolus as recorded. The insulin plugin's own single-dose curve (its
 graph, and each treatment's IOB in the treatments list) gives a bolus the same pulses, at the dose
 interaction set, and matches the engine for a lone bolus on a settled site given at a whole minute: its
-activity to rounding, its IOB less the 0.22-0.28% still on board at the 480-minute horizon, which the curve
+activity to rounding, its IOB less the 0.18-0.24% still on board at the 480-minute horizon, which the curve
 subtracts so that it ends at 0 there.
 
 ## The activity monitor's multiplier on the profile basal

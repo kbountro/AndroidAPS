@@ -107,9 +107,9 @@ class TrafficJamChainTest {
         // ...and above it, the more it holds the slower; the speed scales both.
         assertThat(TrafficJamChain.rate(0.47, 10.0)).isWithin(1e-15).of(0.47 * TrafficJamChain.K1_B0 * 10.0.pow(TrafficJamChain.K1_B1))
         assertThat(TrafficJamChain.rate(1.0, 20.0)).isLessThan(TrafficJamChain.rate(1.0, 10.0))
-        // The two parts meet at 5.04 U, so the rate is continuous.
+        // The two parts meet at 5.12 U, so the rate is continuous.
         val meet = (TrafficJamChain.K1_MAX / TrafficJamChain.K1_B0).pow(1.0 / TrafficJamChain.K1_B1)
-        assertThat(meet).isWithin(0.01).of(5.04)
+        assertThat(meet).isWithin(0.01).of(5.12)
         assertThat(TrafficJamChain.rate(1.0, meet * (1 + 1e-9))).isWithin(1e-9).of(TrafficJamChain.K1_MAX)
     }
 

@@ -41,7 +41,7 @@ class SiteChangeTest {
     private fun run(boluses: List<BS>, siteChanges: List<Long>, from: Long, mixing: Double = 1.0): List<Point> {
         val preferences = mock<Preferences>()
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSpeedMultiplier)).thenReturn(1.0)
-        whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteStartSpeed)).thenReturn(0.48)
+        whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteStartSpeed)).thenReturn(0.31)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteRamp)).thenReturn(48.0)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamMixing)).thenReturn(mixing)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamCgmLag)).thenReturn(8.0)
@@ -157,7 +157,7 @@ class SiteChangeTest {
         /** Less than the extra IOB, U, that the two boluses ten minutes apart at one site show from crowding (0.09 U). */
         private const val CROWDING_SEEN = 0.02
 
-        /** Less than the extra IOB, U, a 3 U bolus on a brand-new site shows an hour after it against a settled site (0.29 U). */
+        /** Less than the extra IOB, U, a 3 U bolus on a brand-new site shows an hour after it against a settled site (0.48 U). */
         private const val RAMP_SEEN = 0.1
     }
 }

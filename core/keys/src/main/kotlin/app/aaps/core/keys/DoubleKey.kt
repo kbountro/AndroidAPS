@@ -71,13 +71,14 @@ enum class DoubleKey(
 
     // Traffic Jam new-site speed: a new infusion site's absorption speed, as a share of a settled site's
     // (TrafficJamChain.siteFactor in plugins/insulin). The site starts at this share of the speed setting
-    // at its cannula change and reaches the full setting linearly over InsulinTrafficJamSiteRamp. Default 0.48,
-    // the EMA report's pump study's day 1 against its day 3; 1.0 turns it off.
-    InsulinTrafficJamSiteStartSpeed("insulin_traffic_jam_site_start_speed", 0.48, 0.2, 1.0, hideParentScreenIfHidden = true),
+    // at its cannula change and reaches the full setting linearly over InsulinTrafficJamSiteRamp. Default 0.31,
+    // fitted for the moment of insertion from the pump studies, whose day-1 boluses came 12-15 hours after it;
+    // 1.0 turns it off.
+    InsulinTrafficJamSiteStartSpeed("insulin_traffic_jam_site_start_speed", 0.31, 0.2, 1.0, hideParentScreenIfHidden = true),
 
     // Traffic Jam new-site ramp: how many hours a new infusion site takes to reach a settled site's speed, rising
     // linearly from InsulinTrafficJamSiteStartSpeed (TrafficJamChain.siteFactor in plugins/insulin). Default 48, the
-    // EMA report's pump study's day 1 to day 3; 1 h to a week.
+    // ramp the start speed is fitted for (a fitted ramp, 60 hours, fits the pump studies about as well); 1 h to a week.
     InsulinTrafficJamSiteRamp("insulin_traffic_jam_site_ramp", 48.0, 1.0, 168.0, hideParentScreenIfHidden = true),
 
     // Traffic Jam dose interaction (shown as "Dose Interaction"; CrowdingGroup in TsunamiIobEngineImpl):
