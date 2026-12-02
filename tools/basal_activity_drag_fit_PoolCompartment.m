@@ -230,26 +230,16 @@ function runOptimization()
         % points, compare against the target curve's OWN starting values
         % instead - dimension-safe, and the actually-correct check anyway
         % ("has any dot moved from where it started").
-        [max_diff, move_idx] = max(abs(y_target_points(:) - y_target_points_init(:)));
+        max_diff = max(abs(y_target_points(:) - y_target_points_init(:)));
 
         if max_diff < 0.001
             uialert(fig, 'Move a dot first.', 'Notice');
         else
-            t_vec = 1:24;
-            sigma = 1.5;
-            smooth_mask = exp(-(t_vec - move_idx).^2 / (2 * sigma^2))';
-            trans_mask = (smooth_mask(1:end-1) + smooth_mask(2:end)) / 2;
             x0 = basal_profile(:);
             s_val = sld.Value;
             speed_val = sldSpeed.Value;
             mix_val = sldMix.Value;
             lag_val = sldLag.Value;
-
-
-%                 obj_fn = @(b) [ (activity_of(b')' - y_target_full(:)); ...
-%                                 (s_val * 40 * (diff(b(:)) .* trans_mask(:))); ...
-
-%                                 (0.5 * (b(:) - basal_profile(:))) ];
 
             % NOTE: this smoothing weight (40) was originally tuned against IOB-scale
             % residuals; activity runs on a different, generally smaller scale, so the
