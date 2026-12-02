@@ -500,9 +500,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             iobTH_reduction_ratio = profile_percentage / 100.0 * sensitivityRatio
             use_iobTH = true
         }
-        val iobTHtolerance = 130.0
-        val iobTHvirtual = iobThresholdPercent * iobTHtolerance / 10000.0 * oapsProfile.max_iob * iobTH_reduction_ratio
-        val loopWantedSmb = loop_smb(microBolusAllowed, oapsProfile, iobData.iob, use_iobTH, iobTHvirtual / iobTHtolerance * 100.0)
+        // the effective iobTH, U: the SMB block (loop_smb) and the SMB cap (determine_basal) both use this one figure
+        val iobThEffective = iobThresholdPercent / 100.0 * oapsProfile.max_iob * iobTH_reduction_ratio
+        val loopWantedSmb = loop_smb(microBolusAllowed, oapsProfile, iobData.iob, use_iobTH, iobThEffective)
         val flatBGsDetected = bgQualityCheck.state == BgQualityCheck.State.FLAT
         val smbRatio = determine_varSMBratio(glucoseStatus.glucose.toInt(), target_bg, loopWantedSmb)
 
@@ -531,10 +531,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             flatBGsDetected = flatBGsDetected,
             autoIsfMode = autoIsfMode,
             loop_wanted_smb = loopWantedSmb,
-            profile_percentage = profile_percentage,
             smb_ratio = smbRatio,
             smb_max_range_extension = smbMaxRangeExtension,
-            iob_threshold_percent = iobThresholdPercent,
+            iob_th_effective = if (use_iobTH) iobThEffective else null,
             activity_consoleLog = activityLog,
             auto_isf_consoleError = consoleError,
             auto_isf_consoleLog = consoleLog
@@ -1049,6 +1048,12 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             consoleLog.add("User setting iobTH=100% disables iobTH method")
         }
         autoIsfValues.iobThEffective = if (useIobTh) iobThEffective else profile.max_iob
+        // iobTH holds with or without SMB on even targets ([IobThreshold])
+        fun iobThReached(): Boolean {
+            if (!useIobTh || !IobThreshold.blocksSmb(iob_data_iob, iobThEffective)) return false
+            consoleLog.add("SMB disabled: iob $iob_data_iob is at or above ${round(IobThreshold.RESUME_FRACTION * 100, 0).toInt()}% of effective iobTH ${round(iobThEffective, 2)}U")
+            return true
+        }
 
         if (!microBolusAllowed) {
             return "AAPS"                                                 // see message in enable_smb
@@ -1094,8 +1099,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             } else if (profile.max_iob == 0.0) {
                 consoleLog.add("SMB disabled because of max_iob=0")
                 return "blocked"
-            } else if (useIobTh && iobThEffective < iob_data_iob) {
-                consoleLog.add("SMB disabled by Full Loop logic: iob $iob_data_iob is above effective iobTH $iobThEffective")
+            } else if (iobThReached()) {
                 consoleLog.add("Loop power level temporarily capped")
                 return "iobTH"
             } else {
@@ -1109,6 +1113,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 }
             }
         }
+        if (iobThReached()) return "iobTH"
         consoleLog.add("Loop allows AAPS power level")
         return "AAPS"                                                      // leave it to standard AAPS
     }

@@ -155,8 +155,8 @@ class DetermineBasalAutoISF @Inject constructor(
 
     fun determine_basal(
         glucose_status: GlucoseStatus, currenttemp: CurrentTemp, iob_data_array: Array<IobTotal>, profile: OapsProfileAutoIsf, autosens_data: AutosensResult, meal_data: MealData,
-        microBolusAllowed: Boolean, currentTime: Long, flatBGsDetected: Boolean, autoIsfMode: Boolean, loop_wanted_smb: String, profile_percentage: Int, smb_ratio: Double,
-        smb_max_range_extension: Double, iob_threshold_percent: Int, activity_consoleLog: String, auto_isf_consoleError: MutableList<String>, auto_isf_consoleLog: MutableList<String>
+        microBolusAllowed: Boolean, currentTime: Long, flatBGsDetected: Boolean, autoIsfMode: Boolean, loop_wanted_smb: String, smb_ratio: Double,
+        smb_max_range_extension: Double, iob_th_effective: Double?, activity_consoleLog: String, auto_isf_consoleError: MutableList<String>, auto_isf_consoleLog: MutableList<String>
     ): RT {
         consoleError.clear()
         consoleError.add(activity_consoleLog)
@@ -258,10 +258,6 @@ class DetermineBasalAutoISF @Inject constructor(
             sensitivityRatio = autosens_data.ratio
             consoleError.add("Autosens ratio: $sensitivityRatio; ")
         }
-        var iobTH_reduction_ratio = 1.0
-        if (iob_threshold_percent != 100) {
-            iobTH_reduction_ratio = profile_percentage / 100.0 * sensitivityRatio   //exercise_ratio * activityRatio
-        }
         basal = profile.current_basal * sensitivityRatio
         basal = round_basal(basal)
         if (basal != profile_current_basal)
@@ -325,9 +321,6 @@ class DetermineBasalAutoISF @Inject constructor(
             consoleError.addAll(auto_isf_consoleLog)
             consoleError.addAll(auto_isf_consoleError)
         }
-        // mod autoISF3.0-dev: if that would put us over iobTH, then reduce accordingly; allow 30% overrun
-        val iobTHtolerance = 130.0
-        val iobTHvirtual = iob_threshold_percent * iobTHtolerance / 10000.0 * profile.max_iob * iobTH_reduction_ratio
         var enableSMB = false
         if (microBolusAllowed && loop_wanted_smb != "AAPS") {
             if (loop_wanted_smb == "enforced" || loop_wanted_smb == "fullLoop") {              // otherwise FL switched SMB off
@@ -1058,16 +1051,14 @@ class DetermineBasalAutoISF @Inject constructor(
                 }
                 // bolus 1/2 the insulinReq, up to maxBolus, rounding down to nearest bolus increment
                 val roundSMBTo = 1 / profile.bolus_increment
-                //var microBolus: Double
-                var microBolus = Math.floor(Math.min(insulinReq / 2, maxBolus) * roundSMBTo) / roundSMBTo
-                if (autoIsfMode) {
-                    microBolus = Math.min(insulinReq * smb_ratio, maxBolus)
-                    if (microBolus > iobTHvirtual - iob_data.iob && (loop_wanted_smb == "fullLoop" || loop_wanted_smb == "enforced")) {
-                        microBolus = iobTHvirtual - iob_data.iob
-                        consoleError.add("Full loop capped SMB at ${round(microBolus, 2)} to not exceed $iobTHtolerance% of effective iobTH ${round(iobTHvirtual / iobTHtolerance * 100, 2)}U")
-                    }
-                    microBolus = Math.floor(microBolus * roundSMBTo) / roundSMBTo
+                var microBolus = if (autoIsfMode) Math.min(insulinReq * smb_ratio, maxBolus) else Math.min(insulinReq / 2, maxBolus)
+                // never past the effective iobTH, in every mode ([IobThreshold])
+                val withinIobTh = IobThreshold.cap(microBolus, iob_data.iob, iob_th_effective)
+                if (withinIobTh < microBolus) {
+                    consoleError.add("SMB capped at ${round(withinIobTh, 2)}U to stay within effective iobTH ${round(iob_th_effective ?: 0.0, 2)}U")
+                    microBolus = withinIobTh
                 }
+                microBolus = Math.floor(microBolus * roundSMBTo) / roundSMBTo
 
                 // calculate a long enough zero temp to eventually correct back up to target
                 val smbTarget = target_bg

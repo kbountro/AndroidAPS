@@ -226,6 +226,9 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(preferences.get(BooleanKey.ApsAutoIsfSmbOnEvenTarget)).thenReturn(true)
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 11.0, false, 11.1)).isEqualTo("fullLoop")
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 11.0, true, 10.1)).isEqualTo("iobTH")
+        // SMBs stop at 95% of iobTH, below iobTH itself, and resume below it
+        assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 9.6, true, 10.0)).isEqualTo("iobTH")
+        assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 9.4, true, 10.0)).isEqualTo("fullLoop")
         profile.target_bg = 122.0
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 11.0, false, 11.1)).isEqualTo("enforced")
         profile.target_bg = 91.8    //5.1
@@ -241,6 +244,9 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 11.0, false, 11.1)).isEqualTo("enforced")
         whenever(preferences.get(BooleanKey.ApsAutoIsfSmbOnEvenTarget)).thenReturn(false)
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 11.0, false, 11.1)).isEqualTo("AAPS")
+        // iobTH holds without SMB on even targets too
+        assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 9.6, true, 10.0)).isEqualTo("iobTH")
+        assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 9.4, true, 10.0)).isEqualTo("AAPS")
     }
 
     @Test
