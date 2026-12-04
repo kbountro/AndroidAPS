@@ -59,7 +59,12 @@ enum class DoubleKey(
     FslLastSmooth("fsl_last_smooth", -1.0, 40.0, 400.0, defaultedBySM = true),
 
     ActivityMonitorRatio("activity_ratio", 1.0, 0.0, 2.0, defaultedBySM = true),
-    ActivityScaleFactor("activity_scale_factor", 1.0, 0.0, 1.5, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
+    // AutoISF activity curve (ActivityCurve in plugins/aps): the lowest sensitivity ratio it may set, and the weights of
+    // its fast part (during activity and the hour or two after) and of its late part (the raised insulin sensitivity of
+    // the hours after). A floor of 1.0, or both weights at 0, turn the curve off.
+    ActivityFloor("activity_floor", 0.5, 0.2, 1.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
+    ActivityFastWeight("activity_fast_weight", 1.0, 0.0, 2.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
+    ActivityLateWeight("activity_late_weight", 1.0, 0.0, 2.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
     InactivityScaleFactor("inactivity_scale_factor", 1.0, 0.0, 1.5, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
 
     // Traffic Jam (Pool Compartment) per-patient absorption speed knob: a direct multiplier on the depot's

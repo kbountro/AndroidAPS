@@ -238,8 +238,12 @@
     <string name="activity_save_steps_from_smartphone_summary">Default: true</string>
     <!-- <string name="activity_detection_summary" formatted="false">If activity is detected in form of steps, sensitivity and basal are reduced by up to 30%; in case of inactivity, both are increased by up to 20%.\nDuring TempTarget (in)activity will not be monitored.</string> -->
     <string name="key_app_start" translatable="false">app_start</string>
-    <string name="activity_scale_factor_title">Scale factor for final activity sensitivity</string>
-    <string name="activity_scale_factor_summary" formatted="false">Default: 1.0\nIf activity is detected then its default contribution of 15% or 30% is scaled up or down by this ratio\nA value of 0.0 disables activity contribution to sensitivity</string>
+    <string name="activity_floor_title">Lowest activity sensitivity ratio</string>
+    <string name="activity_floor_summary">Default: 0.5\nThe activity curve never sets the sensitivity ratio (basal × ratio, ISF ÷ ratio, iobTH × ratio) below this.\n1.0 turns the activity curve off.</string>
+    <string name="activity_fast_weight_title">Weight of the activity curve\'s fast part</string>
+    <string name="activity_fast_weight_summary">Default: 1.0\nScales the part that acts while you move and fades within about 2 hours after it: working muscle taking up glucose without insulin.\n0 turns it off.</string>
+    <string name="activity_late_weight_title">Weight of the activity curve\'s late part</string>
+    <string name="activity_late_weight_summary">Default: 1.0\nScales the raised insulin sensitivity of the hours after activity, which builds with the work done and fades over about 10 hours.\n0 turns it off.</string>
     <string name="inactivity_scale_factor_title">Scale factor for final inactivity sensitivity</string>
     <string name="inactivity_scale_factor_summary" formatted="false">Default: 1.0\nIf inactivity is detected then its default contribution of 10% or 20% is scaled up or down by this ratio\nA value of 0.0 disables inactivity contribution to sensitivity</string>
     <string name="ignore_inactivity_overnight_title">Disable inactivity detection during sleep</string>

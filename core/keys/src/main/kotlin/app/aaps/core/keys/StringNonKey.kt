@@ -17,5 +17,7 @@ enum class StringNonKey(
     ActivePumpSerialNumber(key = "active_pump_serial_number", defaultValue = ""),
     SmsOtpSecret("smscommunicator_otp_secret", defaultValue = ""),
     TotalBaseBasal("TBB", defaultValue = "10.00"),
-    ActivityMultiplierHistory("activity_multiplier_history", defaultValue = "", exportable = false)
+    ActivityMultiplierHistory("activity_multiplier_history", defaultValue = "", exportable = false),
+    /** The AutoISF activity curve's pools and the step block they are updated through (ActivityCurve.encode). */
+    ActivityCurveState("activity_curve_state", defaultValue = "", exportable = false)
 }

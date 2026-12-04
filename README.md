@@ -443,8 +443,8 @@ subtracts so that it ends at 0 there.
 
 ## The activity monitor's multiplier on the profile basal
 
-AutoISF's activity monitor multiplies the profile basal rate: below 1 while it counts steps (e.g. 0.7),
-above 1 while it detects inactivity. The loop then knows the profile basal as the profile rate times
+AutoISF's activity monitor multiplies the profile basal rate: below 1 during and after activity (the
+activity curve below), above 1 while it detects inactivity. The loop then knows the profile basal as the profile rate times
 that multiplier and sets temp basals around it. The engine used to count basal against the plain
 profile, so as soon as the multiplier was gone the loop no longer knew it: an hour at 0.7 on a 1 U/h
 profile, with the loop delivering 0.7 U/h, showed -0.30 U of basal IOB at its end and -0.12 U two hours
@@ -462,6 +462,60 @@ and after it; a 20-minute zero temp inside it leaves the 0.7 U/h it withheld for
 profile basal as insulin on board (+0.30 U). The future minutes of the IOB arrays and of the zero-temp
 projection keep the plain profile rate. This acts in the Traffic Jam engine only; the stock calculator
 used by the other insulin models is unchanged.
+
+## The activity curve
+
+AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, ISF / ratio,
+iobTH x ratio) with a continuous curve built from exercise physiology (`ActivityCurve` in plugins/aps),
+in place of its two steps (0.7, or 0.85, while the last 5 to 60 minutes held enough steps, and 1 again
+as soon as they did not).
+
+Every 5-minute block of steps gives an intensity, the metabolic rate above rest in units of the
+vigorous threshold: 0 up to 40 steps/min (incidental stepping, which the profile already holds), 0.4 at
+100 steps/min (about 3 METs) and 1 at 130 (about 6 METs) after
+[CADENCE-Adults](https://pmc.ncbi.nlm.nih.gov/articles/PMC6337834), 0.02 more per step/min beyond
+(running), at most 2. The intensity moves three pools, which every session pours into, so that any
+number of sessions add up:
+
+- fast: working muscle's own glucose uptake, which needs no insulin and follows the effort within
+  minutes (time constant 5 minutes, after the heart-rate term of
+  [Breton 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769710));
+- carry-over: what of that uptake lingers once the effort stops. It fills toward the intensity while
+  you move and empties with a 40-minute time constant, so it is all but gone 2 hours after (the
+  insulin-independent phase after exercise), and what a bout leaves grows with its length;
+- late: the raised insulin sensitivity of the hours after. It builds with the work done,
+  d(late)/dt = intensity x (1 - late) / 90 min, saturates, and fades with a 10-hour time constant
+  (Breton 2008; [Dalla Man 2009](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769836)). The saturation
+  makes each further session add less, as the muscle's glycogen to replace runs out.
+
+The ratio is Breton's glucose equation held flat: the fast uptake takes out part of the insulin need,
+and the raised sensitivity divides what is left,
+
+    ratio = max(floor, (1 - 2.5 x fast weight x (fast + carry-over)) / (1 + late weight x late))
+
+rounded to 0.01. The strength 2.5 and the 90-minute dose constant are estimates: with them a brisk walk
+takes out at least half the insulin need, like the 50% and 80% basal cuts for aerobic exercise that
+[Zaharieva 2019](https://pubmed.ncbi.nlm.nih.gov/30796112) tested, and 45 minutes of running leaves
+about 20% less insulin for the night after, as the
+[exercise consensus](https://doi.org/10.1016/S2213-8587(17)30014-1) advises at bedtime after prolonged
+exercise (in [Campbell 2015](https://drc.bmj.com/content/3/1/e000085.full), with a 20% basal cut, no
+one went low that night). With the defaults a 30-minute brisk walk
+(110 steps/min) holds the floor while it lasts and gives 0.71 an hour after, 0.84 after two and 0.93
+after eight; a 45-minute run holds the floor for the hour after it and gives about 0.80 over the night
+after.
+
+Three settings replace the old activity scale factor: the lowest ratio (default 0.5, 0.2-1.0, where
+1.0 turns the curve off; the smaller of Zaharieva's two cuts, which were set 90 minutes ahead, while
+the curve can only follow the steps), and the weights of the fast part (fast and carry-over) and of the
+late part (default 1.0, 0-2, where 0 turns that part off).
+The time constants and the 40 steps/min threshold are fixed.
+
+The pools move on every loop run, over the completed blocks since the last one (StepService now keeps
+24 hours of blocks, behind a lock), also while the monitor is off, a high temp target sets the ratio
+or the phone lies still. They are kept in the preferences, so a restart loses only the steps of the time
+the app was not running, which count as rest. The check that the phone moved in the last 15 minutes
+now only keeps a phone lying on a desk from reading as inactivity; the curve applies regardless, and
+inactivity is looked for only while the curve is at 1.
 
 ## Real multi-dose behavior
 

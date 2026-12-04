@@ -15,7 +15,9 @@ import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
+import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.UnitDoubleKey
+import app.aaps.plugins.aps.openAPSSMB.StepService
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -72,7 +74,11 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         //`when`(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).thenReturn(0)
         // TODO without being able to provide tests data for phone_moved most tests are useless
         //`when`(PhoneMovementDetector.phoneMoved()).thenReturn(false)
-        whenever(preferences.get(DoubleKey.ActivityScaleFactor)).thenReturn(0.5)
+        StepService.clear()
+        whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn("")
+        whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.5)
+        whenever(preferences.get(DoubleKey.ActivityFastWeight)).thenReturn(1.0)
+        whenever(preferences.get(DoubleKey.ActivityLateWeight)).thenReturn(1.0)
         whenever(preferences.get(DoubleKey.InactivityScaleFactor)).thenReturn(1.5)
         whenever(preferences.get(BooleanKey.ActivityMonitorOvernight)).thenReturn(false)
         whenever(preferences.get(IntKey.ActivityMonitorIdleStart)).thenReturn(22)
@@ -91,6 +97,16 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         // assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.3) // inactivity; disable phoneMoved first for this to work !!
         //whenever(StepService.getRecentStepCount5Min()).thenReturn(500)
         // assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.85) // activity
+
+        // A 30-minute brisk walk that just ended: the activity curve applies, though the phone has not moved lately
+        val now = System.currentTimeMillis()
+        StepService.recordStepCount(10_000, now - 35 * 60_000)
+        for (i in 1..6) StepService.recordStepCount(10_000 + 550 * i, now - (35 - 5 * i) * 60_000L)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5) // at the floor
+        whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead
+        StepService.clear()
     }
 
     @Test

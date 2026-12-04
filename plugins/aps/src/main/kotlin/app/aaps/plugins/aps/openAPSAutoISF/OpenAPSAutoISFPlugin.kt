@@ -63,6 +63,7 @@ import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.IntentKey
 import app.aaps.core.keys.LongKey
+import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.constraints.ConstraintObject
@@ -671,12 +672,26 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             disposable += persistenceLayer.insertOrUpdateStepsCount(stepsCount).subscribe()
         }
 
+        // The activity curve's pools, brought up to the last completed 5-minute block of steps (ActivityCurve). They move
+        // on every run, also while the monitor is off, a temp target holds or the phone lies still, so that they are
+        // current whenever the curve applies.
+        val currentBlock = StepService.currentBlock()
+        val stored = ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))
+            ?: ((currentBlock - 1 - StepService.BLOCKS_TO_KEEP) to ActivityCurve.State())
+        val storedBlock = min(stored.first, currentBlock - 1) // should the clock go back, carry on from now
+        val (lastBlock, pools) = ActivityCurve.advance(storedBlock, stored.second, currentBlock, StepService.completedBlocksAfter(storedBlock))
+        preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastBlock, pools))
+        val activityFastWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
+        val activityLateWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
+        val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
+        val curveRatio = ActivityCurve.ratio(pools, activityFastWeight, activityLateWeight, activityFloor)
+        val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, last 5 min $recentSteps5Minutes steps)"
+
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)
         //val elapsedTimeSinceLastStart = (dateUtil.now() - lastAppStart) / 60000
         val time_since_start = (dateUtil.now() - lastAppStart).milliseconds.inWholeMinutes
         val activityDetection = preferences.get(BooleanKey.ApsActivityDetection)
-        val activity_scale_factor = preferences.get(DoubleKey.ActivityScaleFactor)              // profile.activity_scale_factor;
         val inactivity_scale_factor = preferences.get(DoubleKey.InactivityScaleFactor)          // profile.inactivity_scale_factor;
         var activityRatio = 1.0
         val ignore_inactivity_overnight = preferences.get(BooleanKey.ActivityMonitorOvernight)  // profile.ignore_inactivity_overnight;
@@ -693,11 +708,16 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         aapsLogger.debug(LTag.APS, "State json for got up query: {\"query_got_up\":\"${automationStateService.getState("query_got_up")}\"}")
 
         if ( !activityDetection ) {
-            consoleLog.add("Activity monitor disabled in settings")
+            consoleLog.add("Activity monitor disabled in settings$curveLog")
         } else if ( isTempTarget && target_bg > 99 ) {
-            consoleLog.add("Activity monitor disabled: tempTarget above 99")
+            consoleLog.add("Activity monitor disabled: tempTarget above 99$curveLog")
+        } else if ( curveRatio < 1.0 ) {
+            // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately.
+            activityRatio = curveRatio
+            consoleLog.add("Activity monitor detected activity, sensitivity ratio: $activityRatio$curveLog")
         } else if ( !phoneMoved ) {
-            consoleLog.add("Activity monitor disabled: Phone seems not to be carried for the last 15m")
+            // A phone lying still reads as inactivity: no inactivity detection then.
+            consoleLog.add("Activity monitor disabled inactivity detection: Phone seems not to be carried for the last 15m$curveLog")
         } else {
             if ( time_since_start < 60 && recentSteps60Minutes <= 200 ) {
                 consoleLog.add("Activity monitor initialising for ${60 - time_since_start} more minutes: inactivity detection disabled")
@@ -707,13 +727,6 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 || ( now>=inactivity_idle_start && now<inactivity_idle_end)  )                                                       // excludes midnight
                 && recentSteps60Minutes <= 200 && ignore_inactivity_overnight && !existSleepState) {
                 consoleLog.add("Activity monitor disabled inactivity detection: sleeping hours")
-            } else if ( recentSteps5Minutes > 300 || recentSteps10Minutes > 300  || recentSteps15Minutes > 300  || recentSteps30Minutes > 1500 || recentSteps60Minutes > 2500 ) {
-                activityRatio = 1 - 0.3 * activity_scale_factor
-                consoleLog.add("Activity monitor detected activity, sensitivity ratio: $activityRatio")
-            } else if ( recentSteps5Minutes > 200 || recentSteps10Minutes > 200  || recentSteps15Minutes > 200
-                || recentSteps30Minutes > 500 || recentSteps60Minutes > 800 ) {
-                activityRatio = 1 - 0.15 * activity_scale_factor
-                consoleLog.add("Activity monitor detected partial activity, sensitivity ratio: $activityRatio")
             } else if ( bg < target_bg && recentSteps60Minutes <= 200 ) {
                 consoleLog.add("Activity monitor disabled inactivity detection: bg < target")
             } else if ( recentSteps60Minutes < 50 ) {
@@ -727,7 +740,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             }
         }
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
-        var activityMsg = "Activity Monitor json: {\"activity_scale_factor\":$activity_scale_factor,\"inactivity_scale_factor\":$inactivity_scale_factor"
+        var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityFastWeight,\"activity_late_weight\":$activityLateWeight"
+        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"curve_ratio\":$curveRatio,\"activity_ratio\":$activityRatio"
+        activityMsg += ",\"inactivity_scale_factor\":$inactivity_scale_factor"
         activityMsg += ",\"recentSteps5Minutes\":$recentSteps5Minutes,\"recentSteps10Minutes\":$recentSteps10Minutes,\"recentSteps15Minutes\":$recentSteps15Minutes"
         activityMsg += ",\"recentSteps30Minutes\":$recentSteps30Minutes,\"recentSteps60Minutes\":$recentSteps60Minutes"
         activityMsg += ",\"phone_moved\":$phoneMoved,\"time_since_start\":$time_since_start,\"activity_detection\":$activityDetection"
@@ -1210,7 +1225,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 title = rh.gs(R.string.activity_monitor_title)
                 summary = rh.gs(R.string.activity_monitor_summary)
                 addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ActivityMonitorDetection, summary = R.string.activity_monitor_summary, title = R.string.activity_monitor_title))
-                addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityScaleFactor, dialogMessage = R.string.activity_scale_factor_summary, title = R.string.activity_scale_factor_title))
+                addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityFloor, dialogMessage = R.string.activity_floor_summary, title = R.string.activity_floor_title))
+                addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityFastWeight, dialogMessage = R.string.activity_fast_weight_summary, title = R.string.activity_fast_weight_title))
+                addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityLateWeight, dialogMessage = R.string.activity_late_weight_summary, title = R.string.activity_late_weight_title))
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.InactivityScaleFactor, dialogMessage = R.string.inactivity_scale_factor_summary, title = R.string.inactivity_scale_factor_title))
                 addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ActivityMonitorOvernight, summary = R.string.ignore_inactivity_overnight_summary, title = R.string.ignore_inactivity_overnight_title))
                 addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ActivityMonitorIdleStart, summary = R.string.inactivity_idle_start_summary, title = R.string.inactivity_idle_start_title ))
