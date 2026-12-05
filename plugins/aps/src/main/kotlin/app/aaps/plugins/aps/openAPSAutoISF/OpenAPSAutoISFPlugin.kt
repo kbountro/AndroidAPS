@@ -672,20 +672,23 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             disposable += persistenceLayer.insertOrUpdateStepsCount(stepsCount).subscribe()
         }
 
-        // The activity curve's pools, brought up to the last completed 5-minute block of steps (ActivityCurve). They move
-        // on every run, also while the monitor is off, a temp target holds or the phone lies still, so that they are
+        // The activity curve's pools, brought up to the last completed minute of the phone's steps (ActivityCurve). They
+        // move on every run, also while the monitor is off, a temp target holds or the phone lies still, so that they are
         // current whenever the curve applies.
-        val currentBlock = StepService.currentBlock()
+        val currentMinute = StepService.currentMinute()
         val stored = ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))
-            ?: ((currentBlock - 1 - StepService.BLOCKS_TO_KEEP) to ActivityCurve.State())
-        val storedBlock = min(stored.first, currentBlock - 1) // should the clock go back, carry on from now
-        val (lastBlock, pools) = ActivityCurve.advance(storedBlock, stored.second, currentBlock, StepService.completedBlocksAfter(storedBlock))
-        preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastBlock, pools))
+            ?: ((currentMinute - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
+        val storedMinute = min(stored.first, currentMinute - 1) // should the clock go back, carry on from now
+        val (lastMinute, pools) = ActivityCurve.advance(
+            storedMinute, stored.second, currentMinute, StepService.completedMinutesAfter(storedMinute - ActivityCurve.GATE_MINUTES)
+        )
+        preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
         val activityFastWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
         val activityLateWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
         val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
         val curveRatio = ActivityCurve.ratio(pools, activityFastWeight, activityLateWeight, activityFloor)
-        val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, last 5 min $recentSteps5Minutes steps)"
+        val gateSteps = StepService.completedMinutesAfter(currentMinute - 1 - ActivityCurve.GATE_MINUTES).sumOf { it.second }
+        val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, last 5 min $gateSteps steps)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)

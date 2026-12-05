@@ -6,13 +6,23 @@ import org.junit.jupiter.api.Test
 
 class ActivityCurveTest {
 
-    private fun blocks(state: State, steps: Int, n: Int): State {
-        var s = state
-        repeat(n) { s = ActivityCurve.step(s, steps) }
-        return s
+    /** Runs the curve a minute at a time over [steps] (steps in minute 1, 2, ...), as a loop running every minute would. */
+    private fun run(steps: List<Int>, start: State = State()): List<State> {
+        val minutes = steps.mapIndexed { i, n -> (i + 1).toLong() to n }.filter { it.second > 0 }
+        val out = mutableListOf<State>()
+        var last = 0L
+        var state = start
+        for (m in 1L..steps.size) {
+            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > last - ActivityCurve.GATE_MINUTES && it.first <= m })
+            last = l
+            state = s
+            out.add(s)
+        }
+        return out
     }
 
     private fun ratio(state: State) = ActivityCurve.ratio(state, 1.0, 1.0, 0.5)
+    private fun minutes(steps: Int, n: Int) = List(n) { steps }
 
     @Test
     fun intensityFollowsTheCadenceAnchors() {
@@ -29,44 +39,53 @@ class ActivityCurveTest {
     @Test
     fun aBriskWalkReachesTheFloorAndFadesOverHours() {
         // 30 minutes at 110 steps/min, then rest: the same numbers as the design's simulation
-        var s = blocks(State(), 550, 6)
-        assertThat(ratio(s)).isEqualTo(0.5)
-        s = blocks(s, 0, 6)
-        assertThat(ratio(s)).isWithin(0.011).of(0.53)  // 30 minutes after
-        s = blocks(s, 0, 6)
-        assertThat(ratio(s)).isWithin(0.011).of(0.71)  // 1 hour
-        s = blocks(s, 0, 12)
-        assertThat(ratio(s)).isWithin(0.011).of(0.84)  // 2 hours
-        s = blocks(s, 0, 24)
-        assertThat(ratio(s)).isWithin(0.011).of(0.89)  // 4 hours
-        s = blocks(s, 0, 48)
-        assertThat(ratio(s)).isWithin(0.011).of(0.93)  // 8 hours
+        val s = run(minutes(110, 30) + minutes(0, 480))
+        assertThat(ratio(s[29])).isEqualTo(0.5)
+        assertThat(ratio(s[59])).isWithin(0.011).of(0.54)   // 30 minutes after
+        assertThat(ratio(s[89])).isWithin(0.011).of(0.72)   // 1 hour
+        assertThat(ratio(s[149])).isWithin(0.011).of(0.84)  // 2 hours
+        assertThat(ratio(s[269])).isWithin(0.011).of(0.90)  // 4 hours
+        assertThat(ratio(s[509])).isWithin(0.011).of(0.93)  // 8 hours
     }
 
     @Test
     fun aFortyFiveMinuteRunLeavesAboutTwentyPercentForTheNightAfter() {
-        var s = blocks(State(), 800, 9)  // 160 steps/min
-        var sum = 0.0
-        s = blocks(s, 0, 47)             // the next 4 hours (the 48th block below starts the night)
-        repeat(96) { s = ActivityCurve.step(s, 0); sum += ratio(s) }
-        assertThat(sum / 96).isWithin(0.015).of(0.80)
+        val s = run(minutes(160, 45) + minutes(0, 720))
+        val night = (45 + 240 until 45 + 720).map { ratio(s[it]) }
+        assertThat(night.average()).isWithin(0.015).of(0.80)
+    }
+
+    @Test
+    fun theGateKeepsMovingAroundTheHouseOut() {
+        // a minute or two at a walking pace among still minutes: under 200 steps in any 5 minutes
+        for (s in run(listOf(0, 0, 90, 0, 0, 0, 0, 60, 90, 0, 0, 0, 0))) assertThat(s).isEqualTo(State())
+        // a third minute at 90 takes the 5 minutes past 200 steps: that minute counts, at its own pace
+        val walk = run(listOf(90, 90, 90))
+        assertThat(walk[1]).isEqualTo(State())
+        assertThat(walk[2]).isEqualTo(ActivityCurve.step(State(), ActivityCurve.intensity(90.0)))
+    }
+
+    @Test
+    fun stopAndGoCountsItsFastMinutesAtTheirPace() {
+        // 2 minutes at 120 and 3 still, for half an hour, against the same steps spread evenly (48 a minute)
+        val stopAndGo = run(List(6) { listOf(120, 120, 0, 0, 0) }.flatten()).last()
+        val even = run(minutes(48, 30)).last()
+        assertThat(stopAndGo.late).isGreaterThan(5 * even.late)
+        assertThat(ratio(stopAndGo)).isLessThan(ratio(even))
+        // a slow minute inside a walk counts nothing: the pools only fade that minute
+        val slow = run(listOf(110, 110, 110, 30))
+        assertThat(slow[3]).isEqualTo(ActivityCurve.rest(slow[2], 1))
     }
 
     @Test
     fun separateSessionsAdd() {
-        val sprint = listOf(700, 700, 625, 625, 625, 625, 500)
-        fun run(withSprint: Boolean, withWalk: Boolean): List<State> {
-            val out = mutableListOf<State>()
-            var s = State()
-            for (b in sprint) { s = ActivityCurve.step(s, if (withSprint) b else 0); out.add(s) }
-            repeat(12) { s = ActivityCurve.step(s, 0); out.add(s) }
-            repeat(6) { s = ActivityCurve.step(s, if (withWalk) 500 else 0); out.add(s) }
-            repeat(36) { s = ActivityCurve.step(s, 0); out.add(s) }
-            return out
-        }
-        val both = run(true, true)
-        val sprintOnly = run(true, false)
-        val walkOnly = run(false, true)
+        val sprint = listOf(140, 140, 140, 140, 140, 140, 140, 140, 140, 140, 200, 100, 200, 100, 200, 100, 200, 100, 110, 100)
+        val gap = minutes(0, 60)
+        val walk = minutes(100, 30)
+        val tail = minutes(0, 180)
+        val both = run(sprint + gap + walk + tail)
+        val sprintOnly = run(sprint + gap + minutes(0, walk.size) + tail)
+        val walkOnly = run(minutes(0, sprint.size) + gap + walk + tail)
         for (i in both.indices) {
             // the fast and carry-over parts add exactly, whatever came before
             assertThat(both[i].fast).isWithin(1e-12).of(sprintOnly[i].fast + walkOnly[i].fast)
@@ -82,15 +101,15 @@ class ActivityCurveTest {
     @Test
     fun aShortStopDoesNotStrengthenAWalk() {
         // the same hour of walking, ending at the same time, with and without a 5-minute stop in it
-        val continuous = blocks(blocks(blocks(State(), 0, 1), 500, 12), 0, 11)
-        val stopped = blocks(blocks(blocks(blocks(State(), 500, 6), 0, 1), 500, 6), 0, 11)
+        val continuous = run(minutes(0, 5) + minutes(100, 60) + minutes(0, 55)).last()
+        val stopped = run(minutes(100, 30) + minutes(0, 5) + minutes(100, 30) + minutes(0, 55)).last()
         assertThat(ratio(stopped)).isAtLeast(ratio(continuous))
         assertThat(stopped.late).isAtMost(continuous.late)
     }
 
     @Test
     fun theLatePartSaturates() {
-        val s = blocks(State(), 650, 12 * 12)  // 12 hours at 130 steps/min, intensity 1
+        val s = run(minutes(130, 12 * 60)).last()  // 12 hours at 130 steps/min, intensity 1
         val steady = (1.0 / ActivityCurve.LATE_DOSE_MINUTES) / (1.0 / ActivityCurve.LATE_DOSE_MINUTES + 1.0 / ActivityCurve.LATE_MINUTES)
         assertThat(s.late).isWithin(1e-3).of(steady)
         assertThat(s.late).isLessThan(1.0)
@@ -115,18 +134,30 @@ class ActivityCurveTest {
     }
 
     @Test
-    fun advanceCountsMissingBlocksAsRestAndNoBlockTwice() {
+    fun advancingInOneGoEqualsAdvancingEveryMinute() {
+        val steps = minutes(0, 3) + listOf(60, 120, 120, 30, 0, 110, 150, 150, 0, 0, 0, 0, 0, 0, 90, 90, 90, 90) + minutes(0, 40)
+        val everyMinute = run(steps).last()
+        val minutes = steps.mapIndexed { i, n -> (i + 1).toLong() to n }.filter { it.second > 0 }
+        val (last, inOneGo) = ActivityCurve.advance(0, State(), steps.size + 1L, minutes)
+        assertThat(last).isEqualTo(steps.size.toLong())
+        assertThat(inOneGo.fast).isWithin(1e-12).of(everyMinute.fast)
+        assertThat(inOneGo.carry).isWithin(1e-12).of(everyMinute.carry)
+        assertThat(inOneGo.late).isWithin(1e-12).of(everyMinute.late)
+    }
+
+    @Test
+    fun advanceCountsMissingMinutesAsRestAndNoMinuteTwice() {
         val start = State(fast = 0.3, carry = 0.4, late = 0.2)
-        // nothing new: the block before the current one is already counted
+        // nothing new: the minute before the current one is already counted
         assertThat(ActivityCurve.advance(100, start, 101, emptyList())).isEqualTo(100L to start)
-        // no steps for 12 blocks: rest
-        val (last, rested) = ActivityCurve.advance(100, start, 113, emptyList())
-        assertThat(last).isEqualTo(112L)
-        assertThat(rested.late).isWithin(1e-12).of(ActivityCurve.rest(start, 12).late)
-        // blocks already counted and the current block are left out; gaps between blocks are rest
-        val (last2, s2) = ActivityCurve.advance(100, start, 106, listOf(99L to 500, 100L to 500, 102L to 500, 106L to 500))
-        val expected = ActivityCurve.rest(ActivityCurve.step(ActivityCurve.rest(start, 1), 500), 3)
-        assertThat(last2).isEqualTo(105L)
+        // no steps for 60 minutes: rest
+        val (last, rested) = ActivityCurve.advance(100, start, 161, emptyList())
+        assertThat(last).isEqualTo(160L)
+        assertThat(rested.late).isWithin(1e-12).of(ActivityCurve.rest(start, 60).late)
+        // minutes already counted and the current minute are left out, but the ones before still open the gate
+        val (last2, s2) = ActivityCurve.advance(100, start, 103, listOf(99L to 150, 100L to 150, 101L to 150, 103L to 150))
+        val expected = ActivityCurve.rest(ActivityCurve.step(start, ActivityCurve.intensity(150.0)), 1)
+        assertThat(last2).isEqualTo(102L)
         assertThat(s2.fast).isWithin(1e-12).of(expected.fast)
         assertThat(s2.carry).isWithin(1e-12).of(expected.carry)
         assertThat(s2.late).isWithin(1e-12).of(expected.late)
@@ -135,7 +166,7 @@ class ActivityCurveTest {
     @Test
     fun storedStateRoundTripsAndBadStateIsIgnored() {
         val s = State(0.1, 0.2, 0.3)
-        assertThat(ActivityCurve.decode(ActivityCurve.encode(5_901_234L, s))).isEqualTo(5_901_234L to s)
+        assertThat(ActivityCurve.decode(ActivityCurve.encode(29_505_678L, s))).isEqualTo(29_505_678L to s)
         assertThat(ActivityCurve.decode("")).isNull()
         assertThat(ActivityCurve.decode("1,2,3")).isNull()
         assertThat(ActivityCurve.decode("x,0.1,0.2,0.3")).isNull()

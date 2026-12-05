@@ -100,8 +100,8 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
 
         // A 30-minute brisk walk that just ended: the activity curve applies, though the phone has not moved lately
         val now = System.currentTimeMillis()
-        StepService.recordStepCount(10_000, now - 35 * 60_000)
-        for (i in 1..6) StepService.recordStepCount(10_000 + 550 * i, now - (35 - 5 * i) * 60_000L)
+        StepService.recordStepCount(10_000, now - 31 * 60_000L)
+        for (i in 1..30) StepService.recordStepCount(10_000 + 110 * i, now - (31 - i) * 60_000L)  // 110 steps a minute
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5) // at the floor
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)

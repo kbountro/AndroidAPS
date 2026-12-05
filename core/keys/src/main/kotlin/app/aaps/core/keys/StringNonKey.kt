@@ -18,6 +18,6 @@ enum class StringNonKey(
     SmsOtpSecret("smscommunicator_otp_secret", defaultValue = ""),
     TotalBaseBasal("TBB", defaultValue = "10.00"),
     ActivityMultiplierHistory("activity_multiplier_history", defaultValue = "", exportable = false),
-    /** The AutoISF activity curve's pools and the step block they are updated through (ActivityCurve.encode). */
-    ActivityCurveState("activity_curve_state", defaultValue = "", exportable = false)
+    /** The AutoISF activity curve's pools and the minute of steps they are updated through (ActivityCurve.encode). */
+    ActivityCurveState("activity_curve_minutes", defaultValue = "", exportable = false)
 }

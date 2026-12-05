@@ -7,7 +7,7 @@ import kotlin.math.round
 
 /**
  * The activity monitor's sensitivity ratio from the phone's step counts, built from exercise physiology. Steps arrive
- * in 5-minute blocks (StepService) and every block moves three pools:
+ * per minute (StepService) and every minute moves three pools:
  *
  *  - [State.fast]: working muscle's own glucose uptake, which needs no insulin and follows the effort within minutes
  *    (Breton 2008's heart-rate term, with its 5-minute response);
@@ -16,6 +16,10 @@ import kotlin.math.round
  *    after a bout grows with its length;
  *  - [State.late]: the raised insulin sensitivity of the hours after, which builds with the work done, saturates as
  *    the muscle's glycogen to replace runs out, and fades over 10 hours (Breton 2008, Dalla Man 2009).
+ *
+ * A minute counts at its own pace, but only while it and the 4 minutes before it hold more than [GATE_STEPS] steps (40
+ * a minute): a walk counts within a minute or two of starting, the fast minutes of stop-and-go walking count at their
+ * pace, and moving around the house, which the profile already holds, does not count.
  *
  * Every session pours into the same pools, so any number of sessions add up, each on top of what the earlier ones left;
  * the late pool's saturation makes each further session add less.
@@ -29,10 +33,12 @@ import kotlin.math.round
  */
 internal object ActivityCurve {
 
-    const val BLOCK_MINUTES = 5.0
-
-    /** Below this many steps per minute (a block's average) stepping is incidental and counts as nothing. */
+    /** Below this many steps in a minute stepping is incidental or sporadic (Tudor-Locke's cadence bands): no intensity. */
     const val THRESHOLD_STEPS_PER_MINUTE = 40.0
+
+    /** A minute counts only while it and the [GATE_MINUTES] - 1 before it hold more than this many steps. */
+    const val GATE_STEPS = 200
+    const val GATE_MINUTES = 5
 
     /** Time constant of the fast pool, minutes. */
     const val FAST_MINUTES = 5.0
@@ -52,7 +58,7 @@ internal object ActivityCurve {
     data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0)
 
     /**
-     * Intensity of a block: metabolic rate above rest in units of the vigorous threshold, (METs - 1) / 5, from its
+     * Intensity of a minute: metabolic rate above rest in units of the vigorous threshold, (METs - 1) / 5, from its
      * cadence (CADENCE-Adults: 100 steps/min is about 3 METs, 130 about 6). 0 up to [THRESHOLD_STEPS_PER_MINUTE], 0.4 at
      * 100, 1 at 130, then 0.02 more per step/min (running), at most 2.
      */
@@ -63,40 +69,43 @@ internal object ActivityCurve {
         else                                            -> min(2.0, 1.0 + 0.02 * (stepsPerMinute - 130.0))
     }
 
-    /** The pools after one block with [steps] steps, exact for an even effort over the block. */
-    fun step(state: State, steps: Int): State {
-        val u = intensity(max(0, steps) / BLOCK_MINUTES)
-        val fast = u + (state.fast - u) * exp(-BLOCK_MINUTES / FAST_MINUTES)
-        val carry = u + (state.carry - u) * exp(-BLOCK_MINUTES / CARRY_MINUTES)
+    /** The pools after one minute at intensity [u], exact for an even effort over the minute. */
+    fun step(state: State, u: Double): State {
+        val fast = u + (state.fast - u) * exp(-1.0 / FAST_MINUTES)
+        val carry = u + (state.carry - u) * exp(-1.0 / CARRY_MINUTES)
         // dLate/dt = u (1 - late) / LATE_DOSE_MINUTES - late / LATE_MINUTES
         val k = u / LATE_DOSE_MINUTES + 1.0 / LATE_MINUTES
         val lateTarget = u / LATE_DOSE_MINUTES / k
-        val late = lateTarget + (state.late - lateTarget) * exp(-k * BLOCK_MINUTES)
+        val late = lateTarget + (state.late - lateTarget) * exp(-k)
         return State(fast, carry, late)
     }
 
-    /** The pools after [blocks] blocks without steps. */
-    fun rest(state: State, blocks: Long): State {
-        if (blocks <= 0) return state
-        val minutes = blocks * BLOCK_MINUTES
-        return State(state.fast * exp(-minutes / FAST_MINUTES), state.carry * exp(-minutes / CARRY_MINUTES), state.late * exp(-minutes / LATE_MINUTES))
+    /** The pools after [minutes] minutes that count nothing. */
+    fun rest(state: State, minutes: Long): State {
+        if (minutes <= 0) return state
+        val m = minutes.toDouble()
+        return State(state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), state.late * exp(-m / LATE_MINUTES))
     }
 
     /**
-     * Brings [state], last updated through block [lastBlock], up to the block before [currentBlock] (the last complete
-     * one) from [blocks], the completed blocks that have steps as (block, steps), oldest first. Blocks in between that
-     * are missing (no steps, or from before the app was running) count as rest. Returns the new last block and pools.
+     * Brings [state], last updated through minute [lastMinute], up to the minute before [currentMinute] (the last
+     * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), oldest first, from the
+     * [GATE_MINUTES] - 1 minutes before [lastMinute] + 1 on, for the gate. Minutes that are missing (no steps, or from
+     * before the app was running) count as no steps. Returns the new last minute and pools.
      */
-    fun advance(lastBlock: Long, state: State, currentBlock: Long, blocks: List<Pair<Long, Int>>): Pair<Long, State> {
-        val target = currentBlock - 1
-        if (target <= lastBlock) return lastBlock to state
-        var at = lastBlock
+    fun advance(lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>): Pair<Long, State> {
+        val target = currentMinute - 1
+        if (target <= lastMinute) return lastMinute to state
+        val steps = minutes.toMap()
+        var at = lastMinute
         var pools = state
-        for ((block, steps) in blocks) {
-            if (block <= at) continue
-            if (block > target) break
-            pools = step(rest(pools, block - at - 1), steps)
-            at = block
+        for ((minute, n) in minutes) {
+            if (minute <= lastMinute || minute > target) continue
+            val window = (minute - GATE_MINUTES + 1..minute).sumOf { steps[it] ?: 0 }
+            val u = if (window > GATE_STEPS) intensity(n.toDouble()) else 0.0
+            if (!(u > 0.0)) continue // counts nothing: part of the rest up to the next minute that counts
+            pools = step(rest(pools, minute - at - 1), u)
+            at = minute
         }
         return target to rest(pools, target - at)
     }
@@ -107,16 +116,16 @@ internal object ActivityCurve {
         return max(floor, round(min(1.0, need) * 100.0) / 100.0)
     }
 
-    /** The pools and the block they were last updated through, as kept in the preferences. */
-    fun encode(lastBlock: Long, state: State): String = "$lastBlock,${state.fast},${state.carry},${state.late}"
+    /** The pools and the minute they were last updated through, as kept in the preferences. */
+    fun encode(lastMinute: Long, state: State): String = "$lastMinute,${state.fast},${state.carry},${state.late}"
 
     /** [encode]'s string back, or null if it is empty or malformed. */
     fun decode(stored: String): Pair<Long, State>? {
         val f = stored.split(',')
         if (f.size != 4) return null
-        val block = f[0].toLongOrNull() ?: return null
+        val minute = f[0].toLongOrNull() ?: return null
         val values = f.drop(1).map { it.toDoubleOrNull() ?: return null }
         if (values.any { !(it >= 0.0) || it.isInfinite() }) return null
-        return block to State(values[0], values[1], values[2])
+        return minute to State(values[0], values[1], values[2])
     }
 }
