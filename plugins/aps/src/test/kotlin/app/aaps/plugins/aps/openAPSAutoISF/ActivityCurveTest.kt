@@ -13,7 +13,7 @@ class ActivityCurveTest {
         var last = 0L
         var state = start
         for (m in 1L..steps.size) {
-            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > last - ActivityCurve.GATE_MINUTES && it.first <= m })
+            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > last && it.first <= m })
             last = l
             state = s
             out.add(s)
@@ -41,10 +41,10 @@ class ActivityCurveTest {
         // 30 minutes at 110 steps/min, then rest: the same numbers as the design's simulation
         val s = run(minutes(110, 30) + minutes(0, 480))
         assertThat(ratio(s[29])).isEqualTo(0.5)
-        assertThat(ratio(s[59])).isWithin(0.011).of(0.54)   // 30 minutes after
-        assertThat(ratio(s[89])).isWithin(0.011).of(0.72)   // 1 hour
+        assertThat(ratio(s[59])).isWithin(0.011).of(0.53)   // 30 minutes after
+        assertThat(ratio(s[89])).isWithin(0.011).of(0.71)   // 1 hour
         assertThat(ratio(s[149])).isWithin(0.011).of(0.84)  // 2 hours
-        assertThat(ratio(s[269])).isWithin(0.011).of(0.90)  // 4 hours
+        assertThat(ratio(s[269])).isWithin(0.011).of(0.89)  // 4 hours
         assertThat(ratio(s[509])).isWithin(0.011).of(0.93)  // 8 hours
     }
 
@@ -56,13 +56,14 @@ class ActivityCurveTest {
     }
 
     @Test
-    fun theGateKeepsMovingAroundTheHouseOut() {
-        // a minute or two at a walking pace among still minutes: under 200 steps in any 5 minutes
-        for (s in run(listOf(0, 0, 90, 0, 0, 0, 0, 60, 90, 0, 0, 0, 0))) assertThat(s).isEqualTo(State())
-        // a third minute at 90 takes the 5 minutes past 200 steps: that minute counts, at its own pace
-        val walk = run(listOf(90, 90, 90))
-        assertThat(walk[1]).isEqualTo(State())
-        assertThat(walk[2]).isEqualTo(ActivityCurve.step(State(), ActivityCurve.intensity(90.0)))
+    fun everyMinuteAboveFortyStepsCounts() {
+        // a single minute at a walking pace counts at once (Tudor-Locke's minute bands), and fades within minutes
+        val kitchen = run(listOf(90, 0, 0))
+        assertThat(kitchen[0]).isEqualTo(ActivityCurve.step(State(), ActivityCurve.intensity(90.0)))
+        assertThat(ratio(kitchen[0])).isWithin(1e-12).of(0.83)
+        assertThat(ratio(kitchen[2])).isWithin(1e-12).of(0.88)
+        // 40 steps or fewer in a minute count nothing
+        for (s in run(listOf(40, 30, 10, 0))) assertThat(s).isEqualTo(State())
     }
 
     @Test
@@ -154,7 +155,7 @@ class ActivityCurveTest {
         val (last, rested) = ActivityCurve.advance(100, start, 161, emptyList())
         assertThat(last).isEqualTo(160L)
         assertThat(rested.late).isWithin(1e-12).of(ActivityCurve.rest(start, 60).late)
-        // minutes already counted and the current minute are left out, but the ones before still open the gate
+        // minutes already counted and the current minute are left out; gaps between minutes are rest
         val (last2, s2) = ActivityCurve.advance(100, start, 103, listOf(99L to 150, 100L to 150, 101L to 150, 103L to 150))
         val expected = ActivityCurve.rest(ActivityCurve.step(start, ActivityCurve.intensity(150.0)), 1)
         assertThat(last2).isEqualTo(102L)

@@ -17,9 +17,8 @@ import kotlin.math.round
  *  - [State.late]: the raised insulin sensitivity of the hours after, which builds with the work done, saturates as
  *    the muscle's glycogen to replace runs out, and fades over 10 hours (Breton 2008, Dalla Man 2009).
  *
- * A minute counts at its own pace, but only while it and the 4 minutes before it hold more than [GATE_STEPS] steps (40
- * a minute): a walk counts within a minute or two of starting, the fast minutes of stop-and-go walking count at their
- * pace, and moving around the house, which the profile already holds, does not count.
+ * Every minute counts at its own pace, from more than [THRESHOLD_STEPS_PER_MINUTE] steps on: below that, stepping is
+ * incidental or sporadic in Tudor-Locke's minute-by-minute cadence bands.
  *
  * Every session pours into the same pools, so any number of sessions add up, each on top of what the earlier ones left;
  * the late pool's saturation makes each further session add less.
@@ -33,12 +32,8 @@ import kotlin.math.round
  */
 internal object ActivityCurve {
 
-    /** Below this many steps in a minute stepping is incidental or sporadic (Tudor-Locke's cadence bands): no intensity. */
+    /** Up to this many steps in a minute stepping is incidental or sporadic (Tudor-Locke's cadence bands): no intensity. */
     const val THRESHOLD_STEPS_PER_MINUTE = 40.0
-
-    /** A minute counts only while it and the [GATE_MINUTES] - 1 before it hold more than this many steps. */
-    const val GATE_STEPS = 200
-    const val GATE_MINUTES = 5
 
     /** Time constant of the fast pool, minutes. */
     const val FAST_MINUTES = 5.0
@@ -89,20 +84,17 @@ internal object ActivityCurve {
 
     /**
      * Brings [state], last updated through minute [lastMinute], up to the minute before [currentMinute] (the last
-     * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), oldest first, from the
-     * [GATE_MINUTES] - 1 minutes before [lastMinute] + 1 on, for the gate. Minutes that are missing (no steps, or from
-     * before the app was running) count as no steps. Returns the new last minute and pools.
+     * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), oldest first. Minutes that
+     * are missing (no steps, or from before the app was running) count as no steps. Returns the new last minute and pools.
      */
     fun advance(lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>): Pair<Long, State> {
         val target = currentMinute - 1
         if (target <= lastMinute) return lastMinute to state
-        val steps = minutes.toMap()
         var at = lastMinute
         var pools = state
         for ((minute, n) in minutes) {
             if (minute <= lastMinute || minute > target) continue
-            val window = (minute - GATE_MINUTES + 1..minute).sumOf { steps[it] ?: 0 }
-            val u = if (window > GATE_STEPS) intensity(n.toDouble()) else 0.0
+            val u = intensity(n.toDouble())
             if (!(u > 0.0)) continue // counts nothing: part of the rest up to the next minute that counts
             pools = step(rest(pools, minute - at - 1), u)
             at = minute

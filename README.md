@@ -475,11 +475,11 @@ threshold: 0 up to 40 steps/min (incidental and sporadic stepping in
 [Tudor-Locke's cadence bands](https://pmc.ncbi.nlm.nih.gov/articles/PMC6029645)), 0.4 at 100 steps/min
 (about 3 METs) and 1 at 130 (about 6 METs) after
 [CADENCE-Adults](https://pmc.ncbi.nlm.nih.gov/articles/PMC6337834), 0.02 more per step/min beyond
-(running), at most 2. A minute counts only while it and the 4 minutes before it hold more than 200
-steps (40 a minute): a walk counts within a minute or two of starting, and the fast minutes of
-stop-and-go walking count at their own pace, while moving around the house, which the profile already
-holds, does not. The intensity moves three pools, which every session pours into, so that any number
-of sessions add up:
+(running), at most 2. Every minute counts at its own pace, so a walk counts within a minute of
+starting and the fast minutes of stop-and-go walking count at their own pace; a minute at a walking
+pace counts even on its own (one minute at 90 steps takes the ratio to 0.83 that minute and 0.88 two
+minutes later). The intensity moves three pools, which every session pours into, so that any number of
+sessions add up:
 
 - fast: working muscle's own glucose uptake, which needs no insulin and follows the effort within
   minutes (time constant 5 minutes, after the heart-rate term of
@@ -514,14 +514,16 @@ the curve can only follow the steps), and the weights of the fast part (fast and
 late part (default 1.0, 0-2, where 0 turns that part off).
 The time constants and the 40 steps/min threshold are fixed.
 
-The steps are the phone's own step counter (StepService); the "Steps graph from smartphone sensor"
-switch only picks which device's steps the steps graph shows. The pools move on every loop run, over the
-completed minutes since the last one (StepService now keeps 24 hours of minutes beside its 5-minute
-blocks, behind a lock), also while the monitor is off, a high temp target sets the ratio or the phone
-lies still. They are kept in the preferences, so a restart loses only the steps of the time the app was
+The steps are the phone's own step counter (StepService), or, with "Steps from smartphone sensor"
+off, the watch's: the AAPS watch app (steps sampling on) now adds its last 10 completed minutes to the
+step messages it sends every 40 seconds, and the curve waits up to 3 minutes for a minute to arrive
+before counting it as no steps. The watch and phone apps have to be updated together, since an older
+phone app cannot read the watch's new messages. The pools move on every loop run, over the completed
+minutes since the last one (StepService now keeps 24 hours of minutes beside its 5-minute blocks, behind
+a lock), also while the monitor is off, a high temp target sets the ratio or the phone lies still. They are kept in the preferences, so a restart loses only the steps of the time the app was
 not running, which count as rest. The check that the phone moved in the last 15 minutes now only keeps
 a phone lying on a desk from reading as inactivity; the curve applies regardless, and inactivity is
-looked for only while the curve is at 1.
+looked for only while the curve is at 1 (from the phone's counts, whichever device the curve uses).
 
 ## Real multi-dose behavior
 

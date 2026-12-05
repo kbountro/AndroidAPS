@@ -54,6 +54,7 @@ import app.aaps.core.interfaces.profiling.Profiler
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAPSCalculationFinished
+import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.HardLimits
@@ -191,8 +192,14 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     private val recentSteps60Minutes; get() = StepService.getRecentStepCount60Min()
     private val phone_moved; get() = PhoneMovementDetector.phoneMoved()
 
+    /** The watch's steps per minute, kept for the activity curve while this plugin runs. */
+    private val watchStepsDisposable = CompositeDisposable()
+
     override fun onStart() {
         super.onStart()
+        watchStepsDisposable += rxBus
+            .toObservable(EventData.ActionStepsRate::class.java)
+            .subscribe({ StepService.recordWatchMinutes(it.lastMinute, it.minuteSteps) }, { aapsLogger.error(LTag.APS, "Watch steps", it) })
         var count = 0
         val apsResults = persistenceLayer.getApsResults(dateUtil.now() - T.days(1).msecs(), dateUtil.now())
         apsResults.forEach {
@@ -204,6 +211,11 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             count++
         }
         aapsLogger.debug(LTag.APS, "Loaded $count variable sensitivity values from database")
+    }
+
+    override fun onStop() {
+        watchStepsDisposable.clear()
+        super.onStop()
     }
 
     // irrelevant here but gets called by other profile functions and must be TRUE; otherwise averageISF falls back to profile sens
@@ -672,23 +684,25 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             disposable += persistenceLayer.insertOrUpdateStepsCount(stepsCount).subscribe()
         }
 
-        // The activity curve's pools, brought up to the last completed minute of the phone's steps (ActivityCurve). They
-        // move on every run, also while the monitor is off, a temp target holds or the phone lies still, so that they are
-        // current whenever the curve applies.
+        // The activity curve's pools, brought up to the last completed minute of steps (ActivityCurve). They move on every
+        // run, also while the monitor is off, a temp target holds or the phone lies still, so that they are current
+        // whenever the curve applies. The steps are the phone's, or the watch's when the steps come from the watch.
+        val fromWatch = !preferences.get(BooleanKey.ActivityMonitorShowStepsFromSmartphone)
         val currentMinute = StepService.currentMinute()
+        // The watch sends its last completed minutes every 40 seconds: wait for them, for at most WATCH_WAIT_MINUTES.
+        val horizon = if (!fromWatch) currentMinute
+        else min(currentMinute, max(StepService.latestWatchMinute()?.plus(1) ?: Long.MIN_VALUE, currentMinute - StepService.WATCH_WAIT_MINUTES))
         val stored = ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))
-            ?: ((currentMinute - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
-        val storedMinute = min(stored.first, currentMinute - 1) // should the clock go back, carry on from now
-        val (lastMinute, pools) = ActivityCurve.advance(
-            storedMinute, stored.second, currentMinute, StepService.completedMinutesAfter(storedMinute - ActivityCurve.GATE_MINUTES)
-        )
+            ?: ((horizon - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
+        val storedMinute = if (stored.first >= currentMinute) currentMinute - 1 else stored.first // should the clock go back, carry on from now
+        val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, StepService.completedMinutesAfter(storedMinute, fromWatch))
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
         val activityFastWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
         val activityLateWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
         val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
         val curveRatio = ActivityCurve.ratio(pools, activityFastWeight, activityLateWeight, activityFloor)
-        val gateSteps = StepService.completedMinutesAfter(currentMinute - 1 - ActivityCurve.GATE_MINUTES).sumOf { it.second }
-        val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, last 5 min $gateSteps steps)"
+        val lastFiveMinutes = StepService.completedMinutesAfter(horizon - 6, fromWatch).filter { it.first < horizon }.sumOf { it.second }
+        val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, ${if (fromWatch) "watch" else "phone"} $lastFiveMinutes steps in the last 5 min)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)

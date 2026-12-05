@@ -185,8 +185,8 @@
     <!-- activity mode -->
     <string name="activity_mode_title">"Activity modifies sensitivity"</string>
     <string name="activity_mode_summary">"If activity is detected in form of steps, sensitivity and basal are reduced up to 30%; in case of inactivity, both are increased by up to 20%. \nA TempTarget disables this."</string>
-    <string name="steps_graph_from_smartphone_title">Steps graph from smartphone sensor</string>
-    <string name="steps_graph_from_smartphone_summary">Default: true\notherwise from watch sensor</string>
+    <string name="steps_graph_from_smartphone_title">Steps from smartphone sensor</string>
+    <string name="steps_graph_from_smartphone_summary">Default: true\nThe steps graph and the activity curve use the phone\'s step counter; otherwise the watch\'s steps (AAPS watch app with steps sampling on)</string>
     <string name="smb_threshold_summary">Value from which SMBs may be delivered. Default value: 100\nA value of 72 mg/dl or 4 mmol/l always allows SMB.</string>
     <string name="smb_threshold_title">SMB Threshold</string>
 
