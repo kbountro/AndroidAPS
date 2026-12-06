@@ -465,21 +465,24 @@ used by the other insulin models is unchanged.
 
 ## The activity curve
 
-AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, ISF / ratio,
-iobTH x ratio) with a continuous curve built from exercise physiology (`ActivityCurve` in plugins/aps),
-in place of its two steps (0.7, or 0.85, while the last 5 to 60 minutes held enough steps, and 1 again
-as soon as they did not).
+AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, iobTH x
+ratio, and the ISF divided by the curve's late part, see below) with a continuous curve built from
+exercise physiology (`ActivityCurve` in plugins/aps), in place of its two steps (0.7, or 0.85, while the
+last 5 to 60 minutes held enough steps, and 1 again as soon as they did not).
 
 Every minute of steps gives an intensity, the metabolic rate above rest in units of the vigorous
 threshold: 0 up to 40 steps/min (incidental and sporadic stepping in
 [Tudor-Locke's cadence bands](https://pmc.ncbi.nlm.nih.gov/articles/PMC6029645)), 0.4 at 100 steps/min
 (about 3 METs) and 1 at 130 (about 6 METs) after
 [CADENCE-Adults](https://pmc.ncbi.nlm.nih.gov/articles/PMC6337834), 0.02 more per step/min beyond
-(running), at most 2. Every minute counts at its own pace, so a walk counts within a minute of
-starting and the fast minutes of stop-and-go walking count at their own pace; a minute at a walking
-pace counts even on its own (one minute at 90 steps takes the ratio to 0.83 that minute and 0.88 two
-minutes later). The intensity moves three pools, which every session pours into, so that any number of
-sessions add up:
+(running), at most 2. Every minute counts at its own pace, spread evenly over it and the 4 minutes
+after: the pools take the average of the last 5 minutes' intensities. So stop and go (a minute or two at
+a walking pace, then a pause, as on errands or around the house) moves the ratio like the steady walk it
+adds up to, instead of sending it back up in every pause, while a walk still counts from its first
+minute and the work each minute adds stays the same. A minute at a walking pace counts even on its own:
+one minute at 90 steps takes the ratio down to 0.87 over the 5 minutes and back to 0.91 two minutes
+later. The intensity moves three pools, which every session pours into, so that any number of sessions
+add up:
 
 - fast: working muscle's own glucose uptake, which needs no insulin and follows the effort within
   minutes (time constant 5 minutes, after the heart-rate term of
@@ -497,16 +500,22 @@ and the raised sensitivity divides what is left,
 
     ratio = max(floor, (1 - 2.5 x fast weight x (fast + carry-over)) / (1 + late weight x late))
 
-rounded to 0.01. The strength 2.5 and the 90-minute dose constant are estimates: with them a brisk walk
-takes out at least half the insulin need, like the 50% and 80% basal cuts for aerobic exercise that
-[Zaharieva 2019](https://pubmed.ncbi.nlm.nih.gov/30796112) tested, and 45 minutes of running leaves
+rounded to 0.01. The loop puts this ratio on the basal rate and on iobTH. The ISF takes the late part
+only, max(floor, 1 / (1 + late weight x late)), also rounded to 0.01: the fast part is glucose the
+working muscle takes up without insulin, gone within an hour or two, while the insulin on board acts
+for hours, so dividing the ISF by it would tell the loop that all of that insulin works up to twice as
+well, and the loop would hold back insulin it needs once the walk ends. The drop during a walk still
+reaches the loop through the CGM readings. The strength 2.5 and the 90-minute dose constant are
+estimates: with them a brisk walk takes out at least half the insulin need, like the 50% and 80% basal
+cuts for aerobic exercise that [Zaharieva 2019](https://pubmed.ncbi.nlm.nih.gov/30796112) tested, and 45 minutes of running leaves
 about 20% less insulin for the night after, as the
 [exercise consensus](https://doi.org/10.1016/S2213-8587(17)30014-1) advises at bedtime after prolonged
 exercise (in [Campbell 2015](https://drc.bmj.com/content/3/1/e000085.full), with a 20% basal cut, no
 one went low that night). With the defaults a 30-minute brisk walk
-(110 steps/min) holds the floor while it lasts and gives 0.71 an hour after, 0.84 after two and 0.93
-after eight; a 45-minute run holds the floor for the hour after it and gives about 0.80 over the night
-after.
+(110 steps/min) holds the floor while it lasts and gives 0.70 an hour after, 0.84 after two and 0.93
+after eight, while the ISF's ratio is 0.86 at its end, 0.87 two hours after and 0.93 after eight; a
+45-minute run holds the floor for the hour after it (the ISF's ratio 0.66) and gives about 0.80 over
+the night after, the ISF's ratio too.
 
 Three settings replace the old activity scale factor: the lowest ratio (default 0.5, 0.2-1.0, where
 1.0 turns the curve off; the smaller of Zaharieva's two cuts, which were set 90 minutes ahead, while
@@ -524,6 +533,18 @@ a lock), also while the monitor is off, a high temp target sets the ratio or the
 not running, which count as rest. The check that the phone moved in the last 15 minutes now only keeps
 a phone lying on a desk from reading as inactivity; the curve applies regardless, and inactivity is
 looked for only while the curve is at 1 (from the phone's counts, whichever device the curve uses).
+
+The graph menu on the home screen has an "Activity curve" graph (AutoISF, on the phone that loops). Its
+thick line is the ratio the loop put on the basal rate and iobTH, 1 when the monitor applied none (a
+temp target sets the ratio instead, or the monitor is off), above 1 for inactivity. Beside it are the
+curve's fast part (orange) and late part (purple) before the floor, and the graph's label names only
+those two, "fast" and "late", in their colours. Down to the floor the late part is the ISF's ratio.
+Each loop run's values are kept in the preferences for a day (`ActivityCurveHistory`, at most one entry
+per 5 minutes, a stretch of equal values as its first and last entry) rather than in the database: a
+new database column needs a migration, and installing a build without it afterwards would make Room
+drop and rebuild the whole database (it falls back to that whenever a migration is missing). Adding
+the graph keeps the graph menu's earlier choices: a new graph type now starts off instead of resetting
+them.
 
 ## Real multi-dose behavior
 

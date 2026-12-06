@@ -16,6 +16,7 @@ import app.aaps.core.graph.data.LineGraphSeries
 import app.aaps.core.graph.data.PointsWithLabelGraphSeries
 import app.aaps.core.graph.data.ScaledDataPoint
 import app.aaps.core.graph.data.Shape
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
@@ -59,6 +60,7 @@ class PrepareIobAutosensGraphDataWorker(
     @Inject lateinit var rxBus: RxBus
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var glucoseStatusProvider: GlucoseStatusProvider
+    @Inject lateinit var activityCurveHistory: ActivityCurveHistory
     private var ctx: Context
 
     init {
@@ -479,6 +481,30 @@ class PrepareIobAutosensGraphDataWorker(
         data.overviewData.finalIsfSeries = LineGraphSeries(Array(finalIsfArray.size) { i -> finalIsfArray[i] }).also {
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.finalIsfColor)
             it.thickness = 8
+        }
+
+        // ACTIVITY CURVE (AutoISF): the ratio the loop applied to the basal rate and iobTH, thick, and the curve's two parts
+        val activityCurveArray: MutableList<ScaledDataPoint> = ArrayList()
+        val activityFastArray: MutableList<ScaledDataPoint> = ArrayList()
+        val activityLateArray: MutableList<ScaledDataPoint> = ArrayList()
+        data.overviewData.maxActivityCurveValueFound = 1.0
+        activityCurveHistory.entries(fromTime, endTime).forEach {
+            activityCurveArray.add(ScaledDataPoint(it.time, it.applied, data.overviewData.activityCurveScale))
+            activityFastArray.add(ScaledDataPoint(it.time, it.fast, data.overviewData.activityCurveScale))
+            activityLateArray.add(ScaledDataPoint(it.time, it.late, data.overviewData.activityCurveScale))
+            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, it.applied)
+        }
+        data.overviewData.activityCurveSeries = LineGraphSeries(Array(activityCurveArray.size) { i -> activityCurveArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.ratioColor)
+            it.thickness = 6
+        }
+        data.overviewData.activityFastSeries = LineGraphSeries(Array(activityFastArray.size) { i -> activityFastArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityFastColor)
+            it.thickness = 3
+        }
+        data.overviewData.activityLateSeries = LineGraphSeries(Array(activityLateArray.size) { i -> activityLateArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityLateColor)
+            it.thickness = 3
         }
 
         rxBus.send(EventIobCalculationProgress(CalculationWorkflow.ProgressData.PREPARE_IOB_AUTOSENS_DATA, 100, null))

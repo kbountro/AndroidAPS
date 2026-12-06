@@ -18,7 +18,10 @@ import kotlin.math.round
  *    the muscle's glycogen to replace runs out, and fades over 10 hours (Breton 2008, Dalla Man 2009).
  *
  * Every minute counts at its own pace, from more than [THRESHOLD_STEPS_PER_MINUTE] steps on: below that, stepping is
- * incidental or sporadic in Tudor-Locke's minute-by-minute cadence bands.
+ * incidental or sporadic in Tudor-Locke's minute-by-minute cadence bands. Each minute's intensity is spread evenly over
+ * it and the [SMOOTHING_MINUTES] - 1 minutes after, so that stop and go (a minute or two at a walking pace, then a pause,
+ * as on errands or around the house) moves the pools like the steady walk it adds up to rather than in jolts; the work
+ * each minute adds is the same.
  *
  * Every session pours into the same pools, so any number of sessions add up, each on top of what the earlier ones left;
  * the late pool's saturation makes each further session add less.
@@ -28,7 +31,10 @@ import kotlin.math.round
  *
  *     ratio = max(floor, (1 - FAST_STRENGTH * fastWeight * (fast + carry)) / (1 + lateWeight * late)),
  *
- * rounded to 0.01, so that the last traces of the late pool count as no activity at all.
+ * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The loop puts it on the basal
+ * rate and on iobTH. The ISF takes the late part only ([isfRatio]): the fast part is glucose the muscle takes up without
+ * insulin, gone within an hour or two, while the insulin on board acts for hours, so dividing the ISF by it would tell
+ * the loop that all that insulin works up to twice as well.
  */
 internal object ActivityCurve {
 
@@ -49,6 +55,9 @@ internal object ActivityCurve {
 
     /** Share of the profile's insulin need that the fast and carry-over pools take out per unit, at fast weight 1. */
     const val FAST_STRENGTH = 2.5
+
+    /** The pools take the average of this many minutes' intensities: the minute's own and those of the minutes before. */
+    const val SMOOTHING_MINUTES = 5
 
     data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0)
 
@@ -83,30 +92,58 @@ internal object ActivityCurve {
     }
 
     /**
+     * The minute after which [advance] needs the steps when the pools were last updated through [lastMinute]: the
+     * [SMOOTHING_MINUTES] - 1 minutes before it still count in the averages of the minutes after it.
+     */
+    fun neededAfter(lastMinute: Long): Long = lastMinute - (SMOOTHING_MINUTES - 1)
+
+    /**
      * Brings [state], last updated through minute [lastMinute], up to the minute before [currentMinute] (the last
-     * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), oldest first. Minutes that
-     * are missing (no steps, or from before the app was running) count as no steps. Returns the new last minute and pools.
+     * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), from the minute after
+     * [neededAfter] on. Minutes that are missing (no steps, or from before the app was running) count as no steps. Each
+     * minute moves the pools at the average intensity of its [SMOOTHING_MINUTES] minutes; minutes already counted are
+     * not counted again, but still take part in the averages after them. Returns the new last minute and pools.
      */
     fun advance(lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>): Pair<Long, State> {
         val target = currentMinute - 1
         if (target <= lastMinute) return lastMinute to state
+        // each minute's own intensity, where it has one
+        val own = HashMap<Long, Double>()
+        for ((minute, n) in minutes) {
+            if (minute <= neededAfter(lastMinute) || minute > target) continue
+            val u = intensity(n.toDouble())
+            if (u > 0.0) own[minute] = u
+        }
+        // the minutes to count whose average is above 0: each minute with an intensity and the ones after it in reach
+        val moving = sortedSetOf<Long>()
+        for (minute in own.keys)
+            for (k in 0 until SMOOTHING_MINUTES) if (minute + k in (lastMinute + 1)..target) moving.add(minute + k)
         var at = lastMinute
         var pools = state
-        for ((minute, n) in minutes) {
-            if (minute <= lastMinute || minute > target) continue
-            val u = intensity(n.toDouble())
-            if (!(u > 0.0)) continue // counts nothing: part of the rest up to the next minute that counts
-            pools = step(rest(pools, minute - at - 1), u)
+        for (minute in moving) {
+            var sum = 0.0
+            for (k in 0 until SMOOTHING_MINUTES) sum += own[minute - k] ?: 0.0
+            pools = step(rest(pools, minute - at - 1), sum / SMOOTHING_MINUTES) // the minutes in between count nothing
             at = minute
         }
         return target to rest(pools, target - at)
     }
 
-    /** The sensitivity ratio, see the class description. */
-    fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double): Double {
-        val need = max(0.0, 1.0 - FAST_STRENGTH * fastWeight * (state.fast + state.carry)) / (1.0 + lateWeight * state.late)
-        return max(floor, round(min(1.0, need) * 100.0) / 100.0)
-    }
+    /** The fast part of the ratio, 1 - FAST_STRENGTH * fastWeight * (fast + carry), not below 0: what is left of the need. */
+    fun fastPart(state: State, fastWeight: Double): Double = max(0.0, 1.0 - FAST_STRENGTH * fastWeight * (state.fast + state.carry))
+
+    /** The late part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
+    fun latePart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
+
+    /** The sensitivity ratio for the basal rate and iobTH, see the class description. */
+    fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double): Double =
+        limited(fastPart(state, fastWeight) / (1.0 + lateWeight * state.late), floor)
+
+    /** The sensitivity ratio for the ISF: the late part only, see the class description. */
+    fun isfRatio(state: State, lateWeight: Double, floor: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), floor)
+
+    /** [value] rounded to 0.01, at most 1 and not below [floor]. */
+    private fun limited(value: Double, floor: Double): Double = max(floor, round(min(1.0, value) * 100.0) / 100.0)
 
     /** The pools and the minute they were last updated through, as kept in the preferences. */
     fun encode(lastMinute: Long, state: State): String = "$lastMinute,${state.fast},${state.carry},${state.late}"

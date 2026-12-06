@@ -2,6 +2,7 @@ package app.aaps.plugins.aps.openAPSAutoISF
 
 import app.aaps.core.data.aps.SMBDefaults
 import app.aaps.core.data.configuration.Constants
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
 import app.aaps.core.interfaces.aps.OapsProfileAutoIsf
@@ -23,6 +24,8 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
+import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
@@ -36,6 +39,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     @Mock lateinit var uiInteraction: UiInteraction
     @Mock lateinit var automationStateService: AutomationStateInterface
     @Mock lateinit var activityMultiplierHistory: ActivityMultiplierHistory
+    @Mock lateinit var activityCurveHistory: ActivityCurveHistory
     private lateinit var openAPSAutoISFPlugin: OpenAPSAutoISFPlugin
 
     @BeforeEach fun prepare() {
@@ -47,6 +51,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         )
         openAPSAutoISFPlugin.automationStateService = automationStateService
         openAPSAutoISFPlugin.activityMultiplierHistory = activityMultiplierHistory
+        openAPSAutoISFPlugin.activityCurveHistory = activityCurveHistory
     }
 
     @Test
@@ -108,6 +113,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         val lastMinute = StepService.currentMinute() - 1
         StepService.recordWatchMinutes(lastMinute, List(30) { 110 })
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5) // at the floor
+        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)       // the ISF: the late part only
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead

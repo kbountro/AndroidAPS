@@ -24,6 +24,7 @@ import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.aps.APSResult
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.CurrentTemp
@@ -141,6 +142,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     @Inject lateinit var automationStateService: AutomationStateInterface
     @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
+    @Inject lateinit var activityCurveHistory: ActivityCurveHistory
 
     // last values
     override var lastAPSRun: Long = 0
@@ -194,6 +196,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     /** The watch's steps per minute, kept for the activity curve while this plugin runs. */
     private val watchStepsDisposable = CompositeDisposable()
+
+    /** The activity curve's fast and late parts at the last run (ActivityCurve.fastPart and latePart), for the graph. */
+    private var curveFastPart = 1.0
+    private var curveLatePart = 1.0
 
     override fun onStart() {
         super.onStart()
@@ -575,6 +581,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 (oapsProfile.low_temptarget_lowers_sensitivity && ttTarget < normalTarget))
         val activityApplied = (stepActivityDetected || stepInactivityDetected) && !tempTargetSetsRatio
         activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
+        // and, for the overview's activity curve graph, that ratio with the curve's two parts
+        activityCurveHistory.record(now, if (activityApplied) activityRatio else 1.0, curveFastPart, curveLatePart)
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
         disposable += persistenceLayer.insertOrUpdateAutoIsfValues(autoIsfValues).subscribe()
@@ -695,12 +703,16 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val stored = ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))
             ?: ((horizon - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
         val storedMinute = if (stored.first >= currentMinute) currentMinute - 1 else stored.first // should the clock go back, carry on from now
-        val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, StepService.completedMinutesAfter(storedMinute, fromWatch))
+        val minutes = StepService.completedMinutesAfter(ActivityCurve.neededAfter(storedMinute), fromWatch)
+        val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes)
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
         val activityFastWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
         val activityLateWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
         val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
         val curveRatio = ActivityCurve.ratio(pools, activityFastWeight, activityLateWeight, activityFloor)
+        val curveIsfRatio = ActivityCurve.isfRatio(pools, activityLateWeight, activityFloor)
+        curveFastPart = ActivityCurve.fastPart(pools, activityFastWeight)
+        curveLatePart = ActivityCurve.latePart(pools, activityLateWeight)
         val lastFiveMinutes = StepService.completedMinutesAfter(horizon - 6, fromWatch).filter { it.first < horizon }.sumOf { it.second }
         val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, ${if (fromWatch) "watch" else "phone"} $lastFiveMinutes steps in the last 5 min)"
 
@@ -711,6 +723,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityDetection = preferences.get(BooleanKey.ApsActivityDetection)
         val inactivity_scale_factor = preferences.get(DoubleKey.InactivityScaleFactor)          // profile.inactivity_scale_factor;
         var activityRatio = 1.0
+        var activityIsfRatio = 1.0
         val ignore_inactivity_overnight = preferences.get(BooleanKey.ActivityMonitorOvernight)  // profile.ignore_inactivity_overnight;
         val inactivity_idle_start =  preferences.get(IntKey.ActivityMonitorIdleStart)           // profile.inactivity_idle_start;
         val inactivity_idle_end = preferences.get(IntKey.ActivityMonitorIdleEnd)                // profile.inactivity_idle_end;
@@ -729,9 +742,11 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         } else if ( isTempTarget && target_bg > 99 ) {
             consoleLog.add("Activity monitor disabled: tempTarget above 99$curveLog")
         } else if ( curveRatio < 1.0 ) {
-            // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately.
+            // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately. The
+            // basal rate and iobTH take the whole ratio, the ISF only its late part (ActivityCurve).
             activityRatio = curveRatio
-            consoleLog.add("Activity monitor detected activity, sensitivity ratio: $activityRatio$curveLog")
+            activityIsfRatio = curveIsfRatio
+            consoleLog.add("Activity monitor detected activity, sensitivity ratio: $activityRatio, for the ISF $activityIsfRatio$curveLog")
         } else if ( !phoneMoved ) {
             // A phone lying still reads as inactivity: no inactivity detection then.
             consoleLog.add("Activity monitor disabled inactivity detection: Phone seems not to be carried for the last 15m$curveLog")
@@ -748,17 +763,20 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 consoleLog.add("Activity monitor disabled inactivity detection: bg < target")
             } else if ( recentSteps60Minutes < 50 ) {
                 activityRatio = 1 + 0.2 * inactivity_scale_factor
+                activityIsfRatio = activityRatio
                 consoleLog.add("Activity monitor detected inactivity, sensitivity ratio: $activityRatio")
             } else if ( recentSteps60Minutes <= 200 ) {
                 activityRatio = 1 + 0.1 * inactivity_scale_factor
+                activityIsfRatio = activityRatio
                 consoleLog.add("Activity monitor detected partial inactivity, sensitivity ratio: $activityRatio")
             } else {
                 consoleLog.add("Activity monitor detected neutral state")  //, sensitivity ratio unchanged: $activityRatio")
             }
         }
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
+        preferences.put(DoubleKey.ActivityMonitorIsfRatio, activityIsfRatio)
         var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityFastWeight,\"activity_late_weight\":$activityLateWeight"
-        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"curve_ratio\":$curveRatio,\"activity_ratio\":$activityRatio"
+        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"curve_ratio\":$curveRatio,\"curve_isf_ratio\":$curveIsfRatio,\"activity_ratio\":$activityRatio,\"activity_isf_ratio\":$activityIsfRatio"
         activityMsg += ",\"inactivity_scale_factor\":$inactivity_scale_factor"
         activityMsg += ",\"recentSteps5Minutes\":$recentSteps5Minutes,\"recentSteps10Minutes\":$recentSteps10Minutes,\"recentSteps15Minutes\":$recentSteps15Minutes"
         activityMsg += ",\"recentSteps30Minutes\":$recentSteps30Minutes,\"recentSteps60Minutes\":$recentSteps60Minutes"
@@ -779,7 +797,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             isTempTarget = true
             target_bg = hardLimits.verifyHardLimits(tempTarget.target(), app.aaps.core.ui.R.string.temp_target_value, HardLimits.LIMIT_TEMP_TARGET_BG[0], HardLimits.LIMIT_TEMP_TARGET_BG[1])
         }
-        val activityRatio = preferences.get(DoubleKey.ActivityMonitorRatio)
+        // the activity monitor's ratio for the ISF: the activity curve's late part only, or the inactivity ratio
+        val activityIsfRatio = preferences.get(DoubleKey.ActivityMonitorIsfRatio)
         val stepActivityDetected = preferences.get(BooleanKey.ActivityMonitorStepsActive)
         val stepInactivityDetected = preferences.get(BooleanKey.ActivityMonitorStepsInactive)
         var sensitivityRatio = 1.0
@@ -804,9 +823,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 sensitivityRatio = round(sensitivityRatio, 2)
 
             } else if ( stepActivityDetected ) {
-                sensitivityRatio = activityRatio
+                sensitivityRatio = activityIsfRatio
             } else if ( stepInactivityDetected ) {
-                sensitivityRatio = activityRatio
+                sensitivityRatio = activityIsfRatio
             }
         } else {
             var autosensResult = AutosensResult()

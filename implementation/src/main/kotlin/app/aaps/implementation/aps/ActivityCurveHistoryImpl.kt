@@ -1,0 +1,87 @@
+package app.aaps.implementation.aps
+
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.interfaces.aps.ActivityCurveHistory.Entry
+import app.aaps.core.keys.StringNonKey
+import app.aaps.core.keys.interfaces.Preferences
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.roundToLong
+
+/**
+ * [ActivityCurveHistory] kept in the preferences, so that it survives a restart without a database change: at most one
+ * entry per 5 minutes, the values to 0.01, and a stretch of runs with the same values as its first and last entry.
+ */
+@Singleton
+class ActivityCurveHistoryImpl @Inject constructor(
+    private val preferences: Preferences
+) : ActivityCurveHistory {
+
+    companion object {
+
+        /** At most one entry per 5 minutes: a later run in the same 5 minutes takes the place of the earlier one. */
+        const val SLOT_MS = 5 * 60 * 1000L
+
+        /** A day, the longest the overview shows. */
+        const val KEEP_MS = 24 * 60 * 60 * 1000L
+    }
+
+    private val lock = Any()
+
+    /** The entries of the 5-minute slots before [pending]'s, oldest first. */
+    private var done: MutableList<Entry>? = null
+
+    /** The latest run, in the slot still open. */
+    private var pending: Entry? = null
+
+    override fun record(time: Long, applied: Double, fast: Double, late: Double) {
+        if (listOf(applied, fast, late).any { !(it >= 0.0) || it.isInfinite() }) return
+        val entry = Entry(time, rounded(applied), rounded(fast), rounded(late))
+        synchronized(lock) {
+            val list = loadedLocked()
+            val latest = pending ?: list.lastOrNull()
+            if (latest != null && time < latest.time) return // older than what is recorded
+            val open = pending
+            if (open == null || time / SLOT_MS != open.time / SLOT_MS) {
+                open?.let { closeLocked(list, it) }
+                val cut = list.indexOfLast { it.time < time - KEEP_MS }
+                if (cut > 0) list.subList(0, cut).clear() // keeps the last one before the day, where the lines start
+            }
+            pending = entry
+            preferences.put(StringNonKey.ActivityCurveHistory, (list + entry).joinToString(";") { "${it.time},${it.applied},${it.fast},${it.late}" })
+        }
+    }
+
+    override fun entries(from: Long, to: Long): List<Entry> = synchronized(lock) {
+        val all = loadedLocked() + listOfNotNull(pending)
+        val first = all.indexOfLast { it.time < from }.coerceAtLeast(0)
+        all.subList(first, all.size).filter { it.time <= to }
+    }
+
+    /** Adds the closed slot's [entry]: one with the same values as the two before it moves the end of their stretch. */
+    private fun closeLocked(list: MutableList<Entry>, entry: Entry) {
+        val n = list.size
+        if (n >= 2 && sameValues(list[n - 1], entry) && sameValues(list[n - 2], entry)) list[n - 1] = entry
+        else list.add(entry)
+    }
+
+    private fun sameValues(a: Entry, b: Entry) = a.applied == b.applied && a.fast == b.fast && a.late == b.late
+
+    private fun rounded(value: Double) = (value * 100.0).roundToLong() / 100.0
+
+    private fun loadedLocked(): MutableList<Entry> {
+        done?.let { return it }
+        val list = ArrayList<Entry>()
+        for (item in preferences.get(StringNonKey.ActivityCurveHistory).split(';')) {
+            val f = item.split(',')
+            if (f.size != 4) continue
+            val time = f[0].toLongOrNull() ?: continue
+            val values = f.drop(1).map { it.toDoubleOrNull() }
+            if (values.any { it == null || !(it >= 0.0) || it.isInfinite() }) continue
+            if (list.isNotEmpty() && time < list.last().time) continue // keep them in order
+            list.add(Entry(time, values[0]!!, values[1]!!, values[2]!!))
+        }
+        done = list
+        return list
+    }
+}

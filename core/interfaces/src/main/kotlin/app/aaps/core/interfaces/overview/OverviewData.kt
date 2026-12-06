@@ -146,4 +146,11 @@ interface OverviewData {
     var minFinalIsfValueFound: Double
     val finalIsfScale: Scale
     var finalIsfSeries: SeriesData
+
+    // AutoISF activity curve: the ratio applied to the basal rate and iobTH, and the curve's fast and late parts
+    var maxActivityCurveValueFound: Double
+    val activityCurveScale: Scale
+    var activityCurveSeries: SeriesData
+    var activityFastSeries: SeriesData
+    var activityLateSeries: SeriesData
 }

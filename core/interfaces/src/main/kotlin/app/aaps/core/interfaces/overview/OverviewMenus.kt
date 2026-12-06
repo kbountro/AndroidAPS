@@ -26,12 +26,13 @@ interface OverviewMenus {
         BG_ISF,
         PP_ISF,
         DUR_ISF,
+        ACT_CURVE,
     }
 
     val setting: List<Array<Boolean>>
     fun loadGraphConfig()
     fun setupChartMenu(chartButton: ImageButton, scaleButton: Button)
-    fun enabledTypes(graph: Int): String
+    fun enabledTypes(graph: Int): CharSequence
     fun isEnabledIn(type: CharType): Int
     fun scaleString(rangeToDisplay: Int): String
     fun isActiveCharTypeData(graph: Int, m: Int): Boolean

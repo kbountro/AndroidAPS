@@ -13,7 +13,7 @@ class ActivityCurveTest {
         var last = 0L
         var state = start
         for (m in 1L..steps.size) {
-            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > last && it.first <= m })
+            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > ActivityCurve.neededAfter(last) && it.first <= m })
             last = l
             state = s
             out.add(s)
@@ -41,8 +41,8 @@ class ActivityCurveTest {
         // 30 minutes at 110 steps/min, then rest: the same numbers as the design's simulation
         val s = run(minutes(110, 30) + minutes(0, 480))
         assertThat(ratio(s[29])).isEqualTo(0.5)
-        assertThat(ratio(s[59])).isWithin(0.011).of(0.53)   // 30 minutes after
-        assertThat(ratio(s[89])).isWithin(0.011).of(0.71)   // 1 hour
+        assertThat(ratio(s[59])).isWithin(0.011).of(0.51)   // 30 minutes after
+        assertThat(ratio(s[89])).isWithin(0.011).of(0.70)   // 1 hour
         assertThat(ratio(s[149])).isWithin(0.011).of(0.84)  // 2 hours
         assertThat(ratio(s[269])).isWithin(0.011).of(0.89)  // 4 hours
         assertThat(ratio(s[509])).isWithin(0.011).of(0.93)  // 8 hours
@@ -56,14 +56,20 @@ class ActivityCurveTest {
     }
 
     @Test
-    fun everyMinuteAboveFortyStepsCounts() {
-        // a single minute at a walking pace counts at once (Tudor-Locke's minute bands), and fades within minutes
-        val kitchen = run(listOf(90, 0, 0))
-        assertThat(kitchen[0]).isEqualTo(ActivityCurve.step(State(), ActivityCurve.intensity(90.0)))
-        assertThat(ratio(kitchen[0])).isWithin(1e-12).of(0.83)
-        assertThat(ratio(kitchen[2])).isWithin(1e-12).of(0.88)
+    fun everyMinuteAboveFortyStepsCountsSpreadOverFiveMinutes() {
+        // a single minute at a walking pace counts (Tudor-Locke's minute bands), a fifth of it in each of 5 minutes
+        val kitchen = run(listOf(90, 0, 0, 0, 0, 0, 0))
+        var expected = State()
+        for (i in 0 until ActivityCurve.SMOOTHING_MINUTES) {
+            expected = ActivityCurve.step(expected, ActivityCurve.intensity(90.0) / ActivityCurve.SMOOTHING_MINUTES)
+            assertThat(kitchen[i].fast).isWithin(1e-12).of(expected.fast)
+            assertThat(kitchen[i].carry).isWithin(1e-12).of(expected.carry)
+            assertThat(kitchen[i].late).isWithin(1e-12).of(expected.late)
+        }
+        assertThat(kitchen[5]).isEqualTo(ActivityCurve.rest(kitchen[4], 1))
+        assertThat(kitchen.map { ratio(it) }).containsExactly(0.96, 0.94, 0.91, 0.89, 0.87, 0.89, 0.91).inOrder()
         // 40 steps or fewer in a minute count nothing
-        for (s in run(listOf(40, 30, 10, 0))) assertThat(s).isEqualTo(State())
+        for (s in run(listOf(40, 30, 10, 0, 0, 0, 0))) assertThat(s).isEqualTo(State())
     }
 
     @Test
@@ -73,9 +79,17 @@ class ActivityCurveTest {
         val even = run(minutes(48, 30)).last()
         assertThat(stopAndGo.late).isGreaterThan(5 * even.late)
         assertThat(ratio(stopAndGo)).isLessThan(ratio(even))
-        // a slow minute inside a walk counts nothing: the pools only fade that minute
-        val slow = run(listOf(110, 110, 110, 30))
-        assertThat(slow[3]).isEqualTo(ActivityCurve.rest(slow[2], 1))
+        // a slow minute inside a walk counts nothing of its own
+        assertThat(run(listOf(110, 110, 110, 30, 110, 0))).isEqualTo(run(listOf(110, 110, 110, 0, 110, 0)))
+    }
+
+    @Test
+    fun stopAndGoMovesTheRatioSmoothly() {
+        // errands: 2 minutes at 100 steps/min, a slow one and 2 still, 8 times: the ratio only goes down while they last,
+        // where each minute straight in would jump back up in every pause
+        val errands = run(minutes(0, 10) + List(8) { listOf(100, 100, 30, 0, 0) }.flatten() + minutes(0, 30)).map { ratio(it) }
+        for (i in 11 until 50) assertThat(errands[i]).isAtMost(errands[i - 1])
+        assertThat(errands[49]).isEqualTo(0.5)
     }
 
     @Test
@@ -155,13 +169,34 @@ class ActivityCurveTest {
         val (last, rested) = ActivityCurve.advance(100, start, 161, emptyList())
         assertThat(last).isEqualTo(160L)
         assertThat(rested.late).isWithin(1e-12).of(ActivityCurve.rest(start, 60).late)
-        // minutes already counted and the current minute are left out; gaps between minutes are rest
-        val (last2, s2) = ActivityCurve.advance(100, start, 103, listOf(99L to 150, 100L to 150, 101L to 150, 103L to 150))
-        val expected = ActivityCurve.rest(ActivityCurve.step(start, ActivityCurve.intensity(150.0)), 1)
+        // minutes already counted are not counted again, but take part in the averages of the minutes after them; the
+        // current minute is left out: minute 101 averages minutes 97 to 101 and minute 102 minutes 98 to 102, 3 of them
+        // with steps each
+        val u = ActivityCurve.intensity(150.0) / ActivityCurve.SMOOTHING_MINUTES
+        val (last2, s2) = ActivityCurve.advance(100, start, 103, listOf(95L to 150, 99L to 150, 100L to 150, 101L to 150, 103L to 150))
+        val expected = ActivityCurve.step(ActivityCurve.step(start, 3 * u), 3 * u)
         assertThat(last2).isEqualTo(102L)
         assertThat(s2.fast).isWithin(1e-12).of(expected.fast)
         assertThat(s2.carry).isWithin(1e-12).of(expected.carry)
         assertThat(s2.late).isWithin(1e-12).of(expected.late)
+    }
+
+    @Test
+    fun theIsfTakesTheLatePartOnly() {
+        val lateOnly = State(late = 0.25)
+        assertThat(ActivityCurve.isfRatio(lateOnly, 1.0, 0.5)).isWithin(1e-12).of(0.8)
+        assertThat(ActivityCurve.isfRatio(lateOnly, 2.0, 0.5)).isWithin(1e-12).of(0.67)
+        assertThat(ActivityCurve.isfRatio(lateOnly, 0.0, 0.5)).isEqualTo(1.0)
+        assertThat(ActivityCurve.isfRatio(State(fast = 1.0, carry = 0.5, late = 0.25), 1.0, 0.5)).isWithin(1e-12).of(0.8)
+        assertThat(ActivityCurve.isfRatio(State(late = 0.9), 2.0, 0.5)).isEqualTo(0.5)     // the floor holds
+        assertThat(ActivityCurve.isfRatio(State(late = 0.9), 1.0, 1.0)).isEqualTo(1.0)     // and a floor of 1 turns it off
+        // a brisk 30-minute walk: the basal ratio at the floor while the ISF moves only by the late part, the two meeting
+        // as the fast part fades
+        val s = run(minutes(110, 30) + minutes(0, 480))
+        assertThat(listOf(29, 59, 149, 509).map { ActivityCurve.isfRatio(s[it], 1.0, 0.5) }).containsExactly(0.86, 0.86, 0.87, 0.93).inOrder()
+        assertThat(ActivityCurve.fastPart(s[29], 1.0)).isEqualTo(0.0)
+        assertThat(ActivityCurve.fastPart(s[509], 1.0)).isWithin(0.001).of(1.0)
+        for (i in s.indices) assertThat(ratio(s[i])).isAtMost(ActivityCurve.isfRatio(s[i], 1.0, 0.5))
     }
 
     @Test

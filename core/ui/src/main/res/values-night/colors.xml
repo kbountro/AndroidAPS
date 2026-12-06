@@ -106,6 +106,8 @@
     <color name="duraIsfColor">#FF8800</color>
     <color name="finalIsfColor">#00FFFF</color>
     <color name="iobThColor">#BBFFFF</color>
+    <color name="activityFastColor">#E76624</color>
+    <color name="activityLateColor">#9887EF</color>
 
     <color name="ribbonDefault">#5a595b</color>
     <color name="daySelected">#D000FF00</color>

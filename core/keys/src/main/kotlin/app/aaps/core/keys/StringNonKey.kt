@@ -19,5 +19,7 @@ enum class StringNonKey(
     TotalBaseBasal("TBB", defaultValue = "10.00"),
     ActivityMultiplierHistory("activity_multiplier_history", defaultValue = "", exportable = false),
     /** The AutoISF activity curve's pools and the minute of steps they are updated through (ActivityCurve.encode). */
-    ActivityCurveState("activity_curve_minutes", defaultValue = "", exportable = false)
+    ActivityCurveState("activity_curve_minutes", defaultValue = "", exportable = false),
+    /** The activity curve over the last day, for the overview's graph (ActivityCurveHistory). */
+    ActivityCurveHistory("activity_curve_history", defaultValue = "", exportable = false)
 }

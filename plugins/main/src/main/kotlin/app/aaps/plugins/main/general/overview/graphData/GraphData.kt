@@ -410,4 +410,17 @@ class GraphData @Inject constructor(
         addSeries(overviewData.finalIsfSeries as LineGraphSeries<ScaledDataPoint>)
     }
 
+    /** The AutoISF activity curve: the ratio applied, thick, over the curve's fast and late parts, from 0 to at least 1. */
+    fun addActivityCurve(useForScale: Boolean, scale: Double) {
+        val maxValue = max(1.0, overviewData.maxActivityCurveValueFound)
+        if (useForScale) {
+            minY = 0.0
+            maxY = maxValue
+        }
+        overviewData.activityCurveScale.multiplier = maxY * scale / maxValue
+        addSeries(overviewData.activityLateSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityFastSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityCurveSeries as LineGraphSeries<ScaledDataPoint>)
+    }
+
 }
