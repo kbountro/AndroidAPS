@@ -34,9 +34,9 @@ class ActivityCurveHistoryImpl @Inject constructor(
     /** The latest run, in the slot still open. */
     private var pending: Entry? = null
 
-    override fun record(time: Long, applied: Double, fast: Double, late: Double) {
-        if (listOf(applied, fast, late).any { !(it >= 0.0) || it.isInfinite() }) return
-        val entry = Entry(time, rounded(applied), rounded(fast), rounded(late))
+    override fun record(time: Long, fast: Double, late: Double) {
+        if (listOf(fast, late).any { !(it >= 0.0) || it.isInfinite() }) return
+        val entry = Entry(time, rounded(fast), rounded(late))
         synchronized(lock) {
             val list = loadedLocked()
             val latest = pending ?: list.lastOrNull()
@@ -48,7 +48,7 @@ class ActivityCurveHistoryImpl @Inject constructor(
                 if (cut > 0) list.subList(0, cut).clear() // keeps the last one before the day, where the lines start
             }
             pending = entry
-            preferences.put(StringNonKey.ActivityCurveHistory, (list + entry).joinToString(";") { "${it.time},${it.applied},${it.fast},${it.late}" })
+            preferences.put(StringNonKey.ActivityCurveHistory, (list + entry).joinToString(";") { "${it.time},${it.fast},${it.late}" })
         }
     }
 
@@ -65,7 +65,7 @@ class ActivityCurveHistoryImpl @Inject constructor(
         else list.add(entry)
     }
 
-    private fun sameValues(a: Entry, b: Entry) = a.applied == b.applied && a.fast == b.fast && a.late == b.late
+    private fun sameValues(a: Entry, b: Entry) = a.fast == b.fast && a.late == b.late
 
     private fun rounded(value: Double) = (value * 100.0).roundToLong() / 100.0
 
@@ -73,13 +73,14 @@ class ActivityCurveHistoryImpl @Inject constructor(
         done?.let { return it }
         val list = ArrayList<Entry>()
         for (item in preferences.get(StringNonKey.ActivityCurveHistory).split(';')) {
+            // time,fast,late; the first version also kept the ratio applied before the two parts, which is skipped
             val f = item.split(',')
-            if (f.size != 4) continue
+            if (f.size != 3 && f.size != 4) continue
             val time = f[0].toLongOrNull() ?: continue
-            val values = f.drop(1).map { it.toDoubleOrNull() }
+            val values = f.takeLast(2).map { it.toDoubleOrNull() }
             if (values.any { it == null || !(it >= 0.0) || it.isInfinite() }) continue
             if (list.isNotEmpty() && time < list.last().time) continue // keep them in order
-            list.add(Entry(time, values[0]!!, values[1]!!, values[2]!!))
+            list.add(Entry(time, values[0]!!, values[1]!!))
         }
         done = list
         return list

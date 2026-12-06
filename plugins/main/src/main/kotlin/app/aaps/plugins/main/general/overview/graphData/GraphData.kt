@@ -42,6 +42,8 @@ class GraphData @Inject constructor(
 
     private var maxY = Double.MIN_VALUE
     private var minY = Double.MAX_VALUE
+    /** The step the Y axis bounds are rounded to, when a series needs a finer one than the usual (0 for the usual). */
+    private var yStep = 0.0
     private val units: GlucoseUnit get() = profileFunction.getUnits()
     private val series: MutableList<Series<*>> = ArrayList()
 
@@ -305,6 +307,7 @@ class GraphData @Inject constructor(
         }
         var step = 1.0
         if (maxY < 1) step = 0.1
+        if (yStep > 0.0) step = yStep
         graph.viewport.setMaxY(Round.ceilTo(maxY, step))
         graph.viewport.setMinY(Round.floorTo(minY, step))
         graph.viewport.isYAxisBoundsManual = true
@@ -312,6 +315,7 @@ class GraphData @Inject constructor(
         // draw it
         graph.onDataChanged(false, false)
         series.clear()
+        yStep = 0.0
     }
 
     fun addHeartRate(useForScale: Boolean, scale: Double) {
@@ -410,14 +414,18 @@ class GraphData @Inject constructor(
         addSeries(overviewData.finalIsfSeries as LineGraphSeries<ScaledDataPoint>)
     }
 
-    /** The AutoISF activity curve: the ratio applied, thick, over the curve's fast and late parts, from 0 to at least 1. */
+    /**
+     * The AutoISF activity curve: the ratio applied, thick, over the curve's fast and late parts. From 0 to 0.2 above the
+     * highest value, at least 1: without activity the lines rest at 1, and at the top edge they would hide in it.
+     */
     fun addActivityCurve(useForScale: Boolean, scale: Double) {
-        val maxValue = max(1.0, overviewData.maxActivityCurveValueFound)
+        val top = max(1.0, overviewData.maxActivityCurveValueFound) + 0.2
         if (useForScale) {
             minY = 0.0
-            maxY = maxValue
+            maxY = top
+            yStep = 0.1
         }
-        overviewData.activityCurveScale.multiplier = maxY * scale / maxValue
+        overviewData.activityCurveScale.multiplier = maxY * scale / top
         addSeries(overviewData.activityLateSeries as LineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityFastSeries as LineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityCurveSeries as LineGraphSeries<ScaledDataPoint>)

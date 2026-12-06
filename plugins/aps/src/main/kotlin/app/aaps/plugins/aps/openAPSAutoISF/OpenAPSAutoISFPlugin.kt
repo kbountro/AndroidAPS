@@ -581,8 +581,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 (oapsProfile.low_temptarget_lowers_sensitivity && ttTarget < normalTarget))
         val activityApplied = (stepActivityDetected || stepInactivityDetected) && !tempTargetSetsRatio
         activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
-        // and, for the overview's activity curve graph, that ratio with the curve's two parts
-        activityCurveHistory.record(now, if (activityApplied) activityRatio else 1.0, curveFastPart, curveLatePart)
+        // and, for the overview's activity curve graph, which draws that ratio from it, the curve's two parts
+        activityCurveHistory.record(now, curveFastPart, curveLatePart)
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
         disposable += persistenceLayer.insertOrUpdateAutoIsfValues(autoIsfValues).subscribe()

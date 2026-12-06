@@ -17,6 +17,7 @@ import app.aaps.core.graph.data.PointsWithLabelGraphSeries
 import app.aaps.core.graph.data.ScaledDataPoint
 import app.aaps.core.graph.data.Shape
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
@@ -61,6 +62,7 @@ class PrepareIobAutosensGraphDataWorker(
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var glucoseStatusProvider: GlucoseStatusProvider
     @Inject lateinit var activityCurveHistory: ActivityCurveHistory
+    @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     private var ctx: Context
 
     init {
@@ -483,16 +485,26 @@ class PrepareIobAutosensGraphDataWorker(
             it.thickness = 8
         }
 
-        // ACTIVITY CURVE (AutoISF): the ratio the loop applied to the basal rate and iobTH, thick, and the curve's two parts
+        // ACTIVITY CURVE (AutoISF): thick, the ratio the loop applied to the basal rate and iobTH, every 5 minutes up to now,
+        // from the loop's own record of it (ActivityMultiplierHistory, two days); and the curve's two parts as each loop run
+        // computed them (ActivityCurveHistory, a day, from the first run of the version that keeps them)
         val activityCurveArray: MutableList<ScaledDataPoint> = ArrayList()
         val activityFastArray: MutableList<ScaledDataPoint> = ArrayList()
         val activityLateArray: MutableList<ScaledDataPoint> = ArrayList()
         data.overviewData.maxActivityCurveValueFound = 1.0
+        val fiveMinutes = 5 * 60 * 1000L
+        val appliedUntil = min(endTime, dateUtil.now())
+        var appliedTime = fromTime / fiveMinutes * fiveMinutes
+        while (appliedTime <= appliedUntil) {
+            val applied = activityMultiplierHistory.multiplierAt(appliedTime)
+            activityCurveArray.add(ScaledDataPoint(appliedTime, applied, data.overviewData.activityCurveScale))
+            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, applied)
+            // the last point at the end itself, so that the line reaches now
+            appliedTime = if (appliedTime < appliedUntil) min(appliedTime + fiveMinutes, appliedUntil) else appliedTime + 1
+        }
         activityCurveHistory.entries(fromTime, endTime).forEach {
-            activityCurveArray.add(ScaledDataPoint(it.time, it.applied, data.overviewData.activityCurveScale))
             activityFastArray.add(ScaledDataPoint(it.time, it.fast, data.overviewData.activityCurveScale))
             activityLateArray.add(ScaledDataPoint(it.time, it.late, data.overviewData.activityCurveScale))
-            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, it.applied)
         }
         data.overviewData.activityCurveSeries = LineGraphSeries(Array(activityCurveArray.size) { i -> activityCurveArray[i] }).also {
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.ratioColor)

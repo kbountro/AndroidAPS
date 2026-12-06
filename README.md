@@ -536,15 +536,19 @@ looked for only while the curve is at 1 (from the phone's counts, whichever devi
 
 The graph menu on the home screen has an "Activity curve" graph (AutoISF, on the phone that loops). Its
 thick line is the ratio the loop put on the basal rate and iobTH, 1 when the monitor applied none (a
-temp target sets the ratio instead, or the monitor is off), above 1 for inactivity. Beside it are the
-curve's fast part (orange) and late part (purple) before the floor, and the graph's label names only
-those two, "fast" and "late", in their colours. Down to the floor the late part is the ISF's ratio.
-Each loop run's values are kept in the preferences for a day (`ActivityCurveHistory`, at most one entry
-per 5 minutes, a stretch of equal values as its first and last entry) rather than in the database: a
-new database column needs a migration, and installing a build without it afterwards would make Room
-drop and rebuild the whole database (it falls back to that whenever a migration is missing). Adding
-the graph keeps the graph menu's earlier choices: a new graph type now starts off instead of resetting
-them.
+temp target sets the ratio instead, or the monitor is off), above 1 for inactivity. It comes from the
+loop's own record of that multiplier (`ActivityMultiplierHistory`, two days), so it reaches back
+before an update. Beside it are the curve's fast part (orange) and late part (purple) before the
+floor, and the graph's label names only those two, "fast" and "late", in their colours. Down to the
+floor the late part is the ISF's ratio. The two parts are kept from each loop run in the preferences
+for a day (`ActivityCurveHistory`, at most one entry per 5 minutes, a stretch of equal values as its
+first and last entry) rather than in the database: a new database column needs a migration, and
+installing a build without it afterwards would make Room drop and rebuild the whole database (it falls
+back to that whenever a migration is missing). They start with the first loop runs of the version that
+keeps them (the curve itself carries on from its saved state), so before that the graph shows only the
+thick line. The graph runs from 0 to 0.2 above its highest value (at least 1), so that the lines, which
+rest at 1 without activity, stay clear of the top edge. Adding the graph keeps the graph menu's
+earlier choices: a new graph type now starts off instead of resetting them.
 
 ## Real multi-dose behavior
 
