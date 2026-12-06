@@ -7,6 +7,11 @@ per dose, rather than the shared tanks below) — see its own README. The presen
 
 Traffic Jam is inspired by piecycle's Tsunami PD model (https://github.com/piecycle/tsunami), which adapts the absorption rate based solely on the individual dose. This branch started as an expansion of that model, but the target curve itself has since changed: the absorption constants are fitted to serum insulin from two pump studies, not to clamp activity curves, and the effect stage comes from a study that measured serum insulin and blood glucose together after correction boluses (see "Absorption rates and the fit"). On a settled pump site the depot's half-life is 10.4 minutes with up to 5U in it, so most of a dose's timing comes from its time in the blood (half-life 49.6 minutes); the delay to its effect is short (2.5 minutes), and crowding acts only while more than 5U waits at the site, adding minutes. A lone 1U bolus's activity peaks at 45 minutes with the default 8-minute CGM lag (34 without), and 1 - IOB/dose reaches 0.9 after 194 minutes (186 without).
 
+This fork also replaces AutoISF's step-based activity detection with a physiological activity curve,
+and the basal it takes off during and after activity is not given back when it fades: see
+[The activity curve](#the-activity-curve) and
+[Basal held back is not given back](#basal-held-back-is-not-given-back).
+
 ## How it works
 
 Every dose (bolus, extended bolus, temp basal delivery) moves through three stages: the **depot**
@@ -468,7 +473,8 @@ used by the other insulin models is unchanged.
 AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, iobTH x
 ratio, and the ISF divided by the curve's late part, see below) with a continuous curve built from
 exercise physiology (`ActivityCurve` in plugins/aps), in place of its two steps (0.7, or 0.85, while the
-last 5 to 60 minutes held enough steps, and 1 again as soon as they did not).
+last 5 to 60 minutes held enough steps, and 1 again as soon as they did not). The basal it takes off
+is not given back when it fades (see the end of this section).
 
 Every minute of steps gives an intensity, the metabolic rate above rest in units of the vigorous
 threshold: 0 up to 40 steps/min (incidental and sporadic stepping in
@@ -549,6 +555,32 @@ keeps them (the curve itself carries on from its saved state), so before that th
 thick line. The graph runs from 0 to 0.2 above its highest value (at least 1), so that the lines, which
 rest at 1 without activity, stay clear of the top edge. Adding the graph keeps the graph menu's
 earlier choices: a new graph type now starts off instead of resetting them.
+
+### Basal held back is not given back
+
+Activity lowers the basal need, and the curve lowers the basal rate by that much. When the curve fades,
+the loop does not take the basal it held back for missed insulin and give it back: each loop run records
+the ratio it put on the basal rate (`ActivityMultiplierHistory`, the graph's thick line), and the
+Traffic Jam engine counts those minutes' basal against the lowered rate, during the activity and after
+it (see [The activity monitor's multiplier on the profile basal](#the-activity-monitors-multiplier-on-the-profile-basal)).
+It is not a small amount: with the defaults the curve holds back about 1.75 U per 1 U/h of profile
+basal over the 12 hours after a 30-minute brisk walk, and about 3.5 U after a 45-minute run. Counted
+against the plain profile, as the engine did before the record existed, much of that would come back
+as the curve faded.
+
+It covers what the curve took off, with this insulin model:
+
+- the other insulin models use AAPS's standard calculator, which does not read the record;
+- basal the loop held back below the lowered rate (zero temps while glucose falls) still counts as
+  missed, since it was below even the reduced need;
+- while a high temp target sets the ratio ("high temp target raises sensitivity"), the activity
+  monitor stands aside and the target's basal cut gets AAPS's usual handling: insulin on board is
+  measured against the cut only while the target lasts, so the basal held back during it counts as
+  missed once it ends;
+- if the loop stops, a run's ratio holds for 30 minutes, then the profile rate applies.
+
+To check it: during a walk, with the loop delivering the lowered rate, the basal part of the insulin on
+board (tap IOB on the home screen) stays near 0 instead of going negative.
 
 ## Real multi-dose behavior
 
