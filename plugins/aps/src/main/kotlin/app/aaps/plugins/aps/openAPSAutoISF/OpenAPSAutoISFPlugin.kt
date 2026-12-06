@@ -101,6 +101,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.milliseconds
 
 @Singleton
@@ -197,9 +198,12 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     /** The watch's steps per minute, kept for the activity curve while this plugin runs. */
     private val watchStepsDisposable = CompositeDisposable()
 
-    /** The activity curve's fast and late parts at the last run (ActivityCurve.fastPart and latePart), for the graph. */
-    private var curveFastPart = 1.0
-    private var curveLatePart = 1.0
+    /** The activity curve's effort and recovery parts at the last run (ActivityCurve.effortPart and recoveryPart), for the graph. */
+    private var curveEffortPart = 1.0
+    private var curveRecoveryPart = 1.0
+
+    /** Whether this app start has filled in the graph's history of the curve's two parts ([backfillCurveParts]). */
+    private var curvePartsBackfilled = false
 
     override fun onStart() {
         super.onStart()
@@ -582,7 +586,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityApplied = (stepActivityDetected || stepInactivityDetected) && !tempTargetSetsRatio
         activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
         // and, for the overview's activity curve graph, which draws that ratio from it, the curve's two parts
-        activityCurveHistory.record(now, curveFastPart, curveLatePart)
+        activityCurveHistory.record(now, curveEffortPart, curveRecoveryPart)
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
         disposable += persistenceLayer.insertOrUpdateAutoIsfValues(autoIsfValues).subscribe()
@@ -706,15 +710,19 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val minutes = StepService.completedMinutesAfter(ActivityCurve.neededAfter(storedMinute), fromWatch)
         val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes)
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
-        val activityFastWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
-        val activityLateWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
+        val activityEffortWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
+        val activityRecoveryWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
         val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
-        val curveRatio = ActivityCurve.ratio(pools, activityFastWeight, activityLateWeight, activityFloor)
-        val curveIsfRatio = ActivityCurve.isfRatio(pools, activityLateWeight, activityFloor)
-        curveFastPart = ActivityCurve.fastPart(pools, activityFastWeight)
-        curveLatePart = ActivityCurve.latePart(pools, activityLateWeight)
+        val curveRatio = ActivityCurve.ratio(pools, activityEffortWeight, activityRecoveryWeight, activityFloor)
+        val curveIsfRatio = ActivityCurve.isfRatio(pools, activityRecoveryWeight, activityFloor)
+        curveEffortPart = ActivityCurve.effortPart(pools, activityEffortWeight)
+        curveRecoveryPart = ActivityCurve.recoveryPart(pools, activityRecoveryWeight)
+        if (!curvePartsBackfilled) {
+            curvePartsBackfilled = true
+            backfillCurveParts(dateUtil.now(), activityEffortWeight, activityRecoveryWeight)
+        }
         val lastFiveMinutes = StepService.completedMinutesAfter(horizon - 6, fromWatch).filter { it.first < horizon }.sumOf { it.second }
-        val curveLog = " (fast ${round(pools.fast + pools.carry, 2)}, late ${round(pools.late, 2)}, ${if (fromWatch) "watch" else "phone"} $lastFiveMinutes steps in the last 5 min)"
+        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}, ${if (fromWatch) "watch" else "phone"} $lastFiveMinutes steps in the last 5 min)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)
@@ -743,7 +751,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             consoleLog.add("Activity monitor disabled: tempTarget above 99$curveLog")
         } else if ( curveRatio < 1.0 ) {
             // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately. The
-            // basal rate and iobTH take the whole ratio, the ISF only its late part (ActivityCurve).
+            // basal rate and iobTH take the whole ratio, the ISF only its recovery part (ActivityCurve).
             activityRatio = curveRatio
             activityIsfRatio = curveIsfRatio
             consoleLog.add("Activity monitor detected activity, sensitivity ratio: $activityRatio, for the ISF $activityIsfRatio$curveLog")
@@ -775,7 +783,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         }
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
         preferences.put(DoubleKey.ActivityMonitorIsfRatio, activityIsfRatio)
-        var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityFastWeight,\"activity_late_weight\":$activityLateWeight"
+        var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityEffortWeight,\"activity_late_weight\":$activityRecoveryWeight"
         activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"curve_ratio\":$curveRatio,\"curve_isf_ratio\":$curveIsfRatio,\"activity_ratio\":$activityRatio,\"activity_isf_ratio\":$activityIsfRatio"
         activityMsg += ",\"inactivity_scale_factor\":$inactivity_scale_factor"
         activityMsg += ",\"recentSteps5Minutes\":$recentSteps5Minutes,\"recentSteps10Minutes\":$recentSteps10Minutes,\"recentSteps15Minutes\":$recentSteps15Minutes"
@@ -784,6 +792,44 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         activityMsg += ",\"ignore_inactivity_overnight\":$ignore_inactivity_overnight,\"inactivity_idle_start\":$inactivity_idle_start,\"inactivity_idle_end\":$inactivity_idle_end}"
         aapsLogger.debug(LTag.APS, activityMsg)
         return activityRatio
+    }
+
+    /**
+     * Fills in the Physical activity graph's history of the curve's two parts (ActivityCurveHistory) for the two days before
+     * the first loop run that recorded them, from the step counts in the database (the phone's or the watch's, whichever
+     * was the step source then): each 5-minute count spread evenly over its minutes and run through the same curve with
+     * today's weights, after a day of the counts before it to fill the pools. Spread evenly, stop and go counts less than
+     * the loop's minute-by-minute steps make it. Once per app start; what the loop recorded is never replaced.
+     */
+    internal fun backfillCurveParts(now: Long, effortWeight: Double, recoveryWeight: Double) {
+        val fiveMinutes = 5 * 60 * 1000L
+        val from = (now - ActivityCurveHistory.KEEP_MS) / fiveMinutes * fiveMinutes
+        val until = activityCurveHistory.entries(0, Long.MAX_VALUE).firstOrNull()?.time ?: now
+        if (until - from < fiveMinutes) return
+        val warmUp = 24 * 60 * 60 * 1000L
+        // Each record holds the count of the 5-minute block before the one it was taken in. The blocks are centred on the
+        // 5-minute marks, in StepService and in the watch app alike: block k covers the minutes 5k - 2 to 5k + 2.
+        val blocks = HashMap<Long, Int>()
+        for (stepsCount in persistenceLayer.getStepsCountFromTimeToTime(from - warmUp, until)) {
+            val block = (stepsCount.timestamp / fiveMinutes.toDouble()).roundToLong() - 1
+            blocks[block] = max(blocks[block] ?: 0, stepsCount.steps5min)
+        }
+        val minutes = blocks.entries.sortedBy { it.key }.flatMap { (block, steps) ->
+            val perMinute = (steps / 5.0).roundToInt()
+            (5 * block - 2..5 * block + 2).map { it to perMinute }
+        }.filter { it.second > 0 }
+        val entries = ArrayList<ActivityCurveHistory.Entry>()
+        var lastMinute = (from - warmUp) / 60_000L - 1
+        var pools = ActivityCurve.State()
+        var time = from
+        while (time < until) {
+            val advanced = ActivityCurve.advance(lastMinute, pools, time / 60_000L + 1, minutes)
+            lastMinute = advanced.first
+            pools = advanced.second
+            entries.add(ActivityCurveHistory.Entry(time, ActivityCurve.effortPart(pools, effortWeight), ActivityCurve.recoveryPart(pools, recoveryWeight)))
+            time += fiveMinutes
+        }
+        activityCurveHistory.addEarlier(entries)
     }
 
     fun autoISF(profile: Profile): Double {
@@ -797,7 +843,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             isTempTarget = true
             target_bg = hardLimits.verifyHardLimits(tempTarget.target(), app.aaps.core.ui.R.string.temp_target_value, HardLimits.LIMIT_TEMP_TARGET_BG[0], HardLimits.LIMIT_TEMP_TARGET_BG[1])
         }
-        // the activity monitor's ratio for the ISF: the activity curve's late part only, or the inactivity ratio
+        // the activity monitor's ratio for the ISF: the activity curve's recovery part only, or the inactivity ratio
         val activityIsfRatio = preferences.get(DoubleKey.ActivityMonitorIsfRatio)
         val stepActivityDetected = preferences.get(BooleanKey.ActivityMonitorStepsActive)
         val stepInactivityDetected = preferences.get(BooleanKey.ActivityMonitorStepsInactive)

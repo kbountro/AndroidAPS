@@ -2,6 +2,7 @@ package app.aaps.plugins.aps.openAPSAutoISF
 
 import app.aaps.core.data.aps.SMBDefaults
 import app.aaps.core.data.configuration.Constants
+import app.aaps.core.data.model.SC
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
@@ -24,7 +25,10 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -113,7 +117,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         val lastMinute = StepService.currentMinute() - 1
         StepService.recordWatchMinutes(lastMinute, List(30) { 110 })
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5) // at the floor
-        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)       // the ISF: the late part only
+        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)       // the ISF: the recovery part only
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead
@@ -274,6 +278,48 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         // iobTH holds without SMB on even targets too
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 9.6, true, 10.0)).isEqualTo("iobTH")
         assertThat(openAPSAutoISFPlugin.loop_smb(true, profile, 9.4, true, 10.0)).isEqualTo("AAPS")
+    }
+
+    @Test
+    fun theGraphsPastPartsAreWorkedOutFromTheStoredStepCounts() {
+        val fiveMinutes = 300_000L
+        val now = 1_700_000_100_000L / fiveMinutes * fiveMinutes
+        // a 30-minute walk at 110 steps a minute that ended about 3 hours ago, from the watch: its 6 blocks of 5 minutes,
+        // each counted in a record taken in the block after it, centred on the 5-minute marks
+        val walkBlock = now / fiveMinutes - 40
+        val counts = (0L until 6L).map { k ->
+            SC(duration = fiveMinutes, timestamp = (walkBlock + k + 1) * fiveMinutes, steps5min = 550, steps10min = 0, steps15min = 0, steps30min = 0, steps60min = 0, steps180min = 0, device = "watch")
+        }
+        whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenReturn(counts)
+        whenever(activityCurveHistory.entries(any(), any())).thenReturn(emptyList())
+        openAPSAutoISFPlugin.backfillCurveParts(now, 1.0, 1.0)
+        val captor = argumentCaptor<List<ActivityCurveHistory.Entry>>()
+        verify(activityCurveHistory).addEarlier(captor.capture())
+        val entries = captor.firstValue
+        // every 5 minutes of the two days before now, the history having nothing yet
+        assertThat(entries).hasSize(48 * 12)
+        assertThat(entries.first().time).isEqualTo(now - ActivityCurveHistory.KEEP_MS)
+        assertThat(entries.last().time).isEqualTo(now - fiveMinutes)
+        // nothing before the walk; at its end the effort part used up and the recovery part as after a brisk walk
+        val walkStart = (walkBlock * 5 - 2) * 60_000L
+        for (e in entries.filter { it.time < walkStart }) {
+            assertThat(e.effort).isEqualTo(1.0)
+            assertThat(e.recovery).isEqualTo(1.0)
+        }
+        val walkEnd = entries.first { it.time == (walkBlock + 5) * fiveMinutes }
+        assertThat(walkEnd.effort).isEqualTo(0.0)
+        assertThat(walkEnd.recovery).isWithin(0.005).of(0.8652)
+        // nearly 3 hours on: the effort part all but back, the recovery part still well below 1
+        assertThat(entries.last().effort).isWithin(0.005).of(0.9875)
+        assertThat(entries.last().recovery).isWithin(0.005).of(0.8817)
+    }
+
+    @Test
+    fun noPastPartsAreWorkedOutWhileTheLoopsOwnCoverTheTwoDays() {
+        val now = 1_700_000_100_000L
+        whenever(activityCurveHistory.entries(any(), any())).thenReturn(listOf(ActivityCurveHistory.Entry(now - ActivityCurveHistory.KEEP_MS - 300_000L, 1.0, 1.0)))
+        openAPSAutoISFPlugin.backfillCurveParts(now, 1.0, 1.0)
+        verify(activityCurveHistory, never()).addEarlier(any())
     }
 
     @Test

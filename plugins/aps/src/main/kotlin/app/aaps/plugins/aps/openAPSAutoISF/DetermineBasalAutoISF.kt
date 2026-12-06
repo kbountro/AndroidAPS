@@ -299,7 +299,7 @@ class DetermineBasalAutoISF @Inject constructor(
         val maxDelta = max(glucose_status.delta, max(glucose_status.shortAvgDelta, glucose_status.longAvgDelta))
 
         val profile_sens = round(profile.sens, 1)
-        // the activity monitor gives the ISF a ratio of its own: the activity curve's late part only
+        // the activity monitor gives the ISF a ratio of its own: the activity curve's recovery part only
         val isfRatio = if (!exerciseModeActive && !resistanceModeActive && (stepActivityDetected || stepInactivityDetected))
             preferences.get(DoubleKey.ActivityMonitorIsfRatio) else sensitivityRatio
         val adjusted_sens = round(profile.sens / isfRatio, 1)

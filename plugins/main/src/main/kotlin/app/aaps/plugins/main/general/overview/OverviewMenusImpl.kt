@@ -84,7 +84,7 @@ class OverviewMenusImpl @Inject constructor(
         BG_ISF(R.string.overview_show_bg_isf, app.aaps.core.ui.R.attr.bgIsfColor, app.aaps.core.ui.R.attr.menuTextColorInverse, primary = false, secondary = true, shortnameId = R.string.bg_isf_shortname),
         PP_ISF(R.string.overview_show_pp_isf, app.aaps.core.ui.R.attr.ppIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.pp_isf_shortname),
         DUR_ISF(R.string.overview_show_dura_isf, app.aaps.core.ui.R.attr.duraIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.dura_isf_shortname),
-        ACT_CURVE(R.string.overview_show_activity_curve, app.aaps.core.ui.R.attr.activityLateColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.activity_curve_shortname),
+        ACT_CURVE(R.string.overview_show_activity_curve, app.aaps.core.ui.R.attr.activityRecoveryColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.activity_curve_shortname),
     }
 
     private val runningAutoIsf: Boolean
@@ -134,9 +134,9 @@ class OverviewMenusImpl @Inject constructor(
             if (isActiveCharTypeData(graph,type.ordinal) && type.secondary) {
                 if (type == CharTypeData.ACT_CURVE) {
                     // the activity curve's graph names its two parts only, each in its colour: the thick line is the ratio applied
-                    r.append(rh.gs(R.string.activity_curve_fast), ForegroundColorSpan(rh.gac(app.aaps.core.ui.R.attr.activityFastColor)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    r.append(rh.gs(R.string.activity_curve_effort), ForegroundColorSpan(rh.gac(app.aaps.core.ui.R.attr.activityEffortColor)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     r.append(" ")
-                    r.append(rh.gs(R.string.activity_curve_late), ForegroundColorSpan(rh.gac(app.aaps.core.ui.R.attr.activityLateColor)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    r.append(rh.gs(R.string.activity_curve_recovery), ForegroundColorSpan(rh.gac(app.aaps.core.ui.R.attr.activityRecoveryColor)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 } else r.append(rh.gs(type.shortnameId))
                 r.append(" ")
             }

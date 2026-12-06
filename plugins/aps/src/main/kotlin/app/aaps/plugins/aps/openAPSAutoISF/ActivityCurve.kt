@@ -31,10 +31,12 @@ import kotlin.math.round
  *
  *     ratio = max(floor, (1 - FAST_STRENGTH * fastWeight * (fast + carry)) / (1 + lateWeight * late)),
  *
- * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The loop puts it on the basal
- * rate and on iobTH. The ISF takes the late part only ([isfRatio]): the fast part is glucose the muscle takes up without
- * insulin, gone within an hour or two, while the insulin on board acts for hours, so dividing the ISF by it would tell
- * the loop that all that insulin works up to twice as well.
+ * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The graph and the settings
+ * call its two parts effort (the numerator, from the fast and carry-over pools: [effortPart]) and recovery (the
+ * denominator, from the late pool: [recoveryPart]). The loop puts the ratio on the basal rate and on iobTH. The ISF takes
+ * the recovery part only ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within an
+ * hour or two, while the insulin on board acts for hours, so dividing the ISF by it would tell the loop that all that
+ * insulin works up to twice as well.
  */
 internal object ActivityCurve {
 
@@ -129,17 +131,17 @@ internal object ActivityCurve {
         return target to rest(pools, target - at)
     }
 
-    /** The fast part of the ratio, 1 - FAST_STRENGTH * fastWeight * (fast + carry), not below 0: what is left of the need. */
-    fun fastPart(state: State, fastWeight: Double): Double = max(0.0, 1.0 - FAST_STRENGTH * fastWeight * (state.fast + state.carry))
+    /** The effort part of the ratio, 1 - FAST_STRENGTH * fastWeight * (fast + carry), not below 0: what is left of the need. */
+    fun effortPart(state: State, fastWeight: Double): Double = max(0.0, 1.0 - FAST_STRENGTH * fastWeight * (state.fast + state.carry))
 
-    /** The late part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
-    fun latePart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
+    /** The recovery part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
+    fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
 
     /** The sensitivity ratio for the basal rate and iobTH, see the class description. */
     fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double): Double =
-        limited(fastPart(state, fastWeight) / (1.0 + lateWeight * state.late), floor)
+        limited(effortPart(state, fastWeight) / (1.0 + lateWeight * state.late), floor)
 
-    /** The sensitivity ratio for the ISF: the late part only, see the class description. */
+    /** The sensitivity ratio for the ISF: the recovery part only, see the class description. */
     fun isfRatio(state: State, lateWeight: Double, floor: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), floor)
 
     /** [value] rounded to 0.01, at most 1 and not below [floor]. */

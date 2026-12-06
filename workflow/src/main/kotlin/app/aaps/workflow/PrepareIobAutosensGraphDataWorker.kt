@@ -489,8 +489,8 @@ class PrepareIobAutosensGraphDataWorker(
         // from the loop's own record of it (ActivityMultiplierHistory, two days); and the curve's two parts as each loop run
         // computed them (ActivityCurveHistory, a day, from the first run of the version that keeps them)
         val activityCurveArray: MutableList<ScaledDataPoint> = ArrayList()
-        val activityFastArray: MutableList<ScaledDataPoint> = ArrayList()
-        val activityLateArray: MutableList<ScaledDataPoint> = ArrayList()
+        val activityEffortArray: MutableList<ScaledDataPoint> = ArrayList()
+        val activityRecoveryArray: MutableList<ScaledDataPoint> = ArrayList()
         data.overviewData.maxActivityCurveValueFound = 1.0
         val fiveMinutes = 5 * 60 * 1000L
         val appliedUntil = min(endTime, dateUtil.now())
@@ -503,19 +503,19 @@ class PrepareIobAutosensGraphDataWorker(
             appliedTime = if (appliedTime < appliedUntil) min(appliedTime + fiveMinutes, appliedUntil) else appliedTime + 1
         }
         activityCurveHistory.entries(fromTime, endTime).forEach {
-            activityFastArray.add(ScaledDataPoint(it.time, it.fast, data.overviewData.activityCurveScale))
-            activityLateArray.add(ScaledDataPoint(it.time, it.late, data.overviewData.activityCurveScale))
+            activityEffortArray.add(ScaledDataPoint(it.time, it.effort, data.overviewData.activityCurveScale))
+            activityRecoveryArray.add(ScaledDataPoint(it.time, it.recovery, data.overviewData.activityCurveScale))
         }
         data.overviewData.activityCurveSeries = LineGraphSeries(Array(activityCurveArray.size) { i -> activityCurveArray[i] }).also {
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.ratioColor)
             it.thickness = 6
         }
-        data.overviewData.activityFastSeries = LineGraphSeries(Array(activityFastArray.size) { i -> activityFastArray[i] }).also {
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityFastColor)
+        data.overviewData.activityEffortSeries = LineGraphSeries(Array(activityEffortArray.size) { i -> activityEffortArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityEffortColor)
             it.thickness = 3
         }
-        data.overviewData.activityLateSeries = LineGraphSeries(Array(activityLateArray.size) { i -> activityLateArray[i] }).also {
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityLateColor)
+        data.overviewData.activityRecoverySeries = LineGraphSeries(Array(activityRecoveryArray.size) { i -> activityRecoveryArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityRecoveryColor)
             it.thickness = 3
         }
 

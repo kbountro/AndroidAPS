@@ -105,7 +105,7 @@ class ActivityCurveTest {
             // the fast and carry-over parts add exactly, whatever came before
             assertThat(both[i].fast).isWithin(1e-12).of(sprintOnly[i].fast + walkOnly[i].fast)
             assertThat(both[i].carry).isWithin(1e-12).of(sprintOnly[i].carry + walkOnly[i].carry)
-            // the late part adds less than the sum (saturation), never less than either alone
+            // the late pool adds less than the sum (saturation), never less than either alone
             assertThat(both[i].late).isAtMost(sprintOnly[i].late + walkOnly[i].late + 1e-12)
             assertThat(both[i].late).isAtLeast(maxOf(sprintOnly[i].late, walkOnly[i].late))
             // so a walk after a sprint can only lower the ratio further
@@ -144,7 +144,7 @@ class ActivityCurveTest {
         // the floor holds, and a floor of 1 turns the curve off
         assertThat(ActivityCurve.ratio(State(fast = 1.0), 1.0, 1.0, 0.6)).isEqualTo(0.6)
         assertThat(ActivityCurve.ratio(State(fast = 1.0, late = 0.5), 1.0, 1.0, 1.0)).isEqualTo(1.0)
-        // the last traces of the late part count as no activity
+        // the last traces of the late pool count as no activity
         assertThat(ActivityCurve.ratio(State(late = 0.004), 1.0, 1.0, 0.5)).isEqualTo(1.0)
     }
 
@@ -190,12 +190,12 @@ class ActivityCurveTest {
         assertThat(ActivityCurve.isfRatio(State(fast = 1.0, carry = 0.5, late = 0.25), 1.0, 0.5)).isWithin(1e-12).of(0.8)
         assertThat(ActivityCurve.isfRatio(State(late = 0.9), 2.0, 0.5)).isEqualTo(0.5)     // the floor holds
         assertThat(ActivityCurve.isfRatio(State(late = 0.9), 1.0, 1.0)).isEqualTo(1.0)     // and a floor of 1 turns it off
-        // a brisk 30-minute walk: the basal ratio at the floor while the ISF moves only by the late part, the two meeting
-        // as the fast part fades
+        // a brisk 30-minute walk: the basal ratio at the floor while the ISF moves only by the recovery part, the two
+        // meeting as the effort part fades
         val s = run(minutes(110, 30) + minutes(0, 480))
         assertThat(listOf(29, 59, 149, 509).map { ActivityCurve.isfRatio(s[it], 1.0, 0.5) }).containsExactly(0.86, 0.86, 0.87, 0.93).inOrder()
-        assertThat(ActivityCurve.fastPart(s[29], 1.0)).isEqualTo(0.0)
-        assertThat(ActivityCurve.fastPart(s[509], 1.0)).isWithin(0.001).of(1.0)
+        assertThat(ActivityCurve.effortPart(s[29], 1.0)).isEqualTo(0.0)
+        assertThat(ActivityCurve.effortPart(s[509], 1.0)).isWithin(0.001).of(1.0)
         for (i in s.indices) assertThat(ratio(s[i])).isAtMost(ActivityCurve.isfRatio(s[i], 1.0, 0.5))
     }
 

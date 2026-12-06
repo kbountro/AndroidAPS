@@ -126,8 +126,8 @@ class OverviewDataImpl @Inject constructor(
         finalIsfSeries = LineGraphSeries<ScaledDataPoint>()
         maxActivityCurveValueFound = 1.0
         activityCurveSeries = LineGraphSeries<ScaledDataPoint>()
-        activityFastSeries = LineGraphSeries<ScaledDataPoint>()
-        activityLateSeries = LineGraphSeries<ScaledDataPoint>()
+        activityEffortSeries = LineGraphSeries<ScaledDataPoint>()
+        activityRecoverySeries = LineGraphSeries<ScaledDataPoint>()
 
         maxIobThValueFound = 0.0
         minIobThValueFound = 0.0
@@ -314,8 +314,8 @@ class OverviewDataImpl @Inject constructor(
     override var maxActivityCurveValueFound = 1.0
     override val activityCurveScale = Scale()
     override var activityCurveSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
-    override var activityFastSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
-    override var activityLateSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var activityEffortSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var activityRecoverySeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
 
     override var maxVarSensValueFound = 200.0
     override var minVarSensValueFound = 50.0

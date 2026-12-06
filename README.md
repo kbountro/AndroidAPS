@@ -471,7 +471,7 @@ used by the other insulin models is unchanged.
 ## The activity curve
 
 AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, iobTH x
-ratio, and the ISF divided by the curve's late part, see below) with a continuous curve built from
+ratio, and the ISF divided by the curve's recovery part, see below) with a continuous curve built from
 exercise physiology (`ActivityCurve` in plugins/aps), in place of its two steps (0.7, or 0.85, while the
 last 5 to 60 minutes held enough steps, and 1 again as soon as they did not). The basal it takes off
 is not given back when it fades (see the end of this section).
@@ -488,26 +488,28 @@ adds up to, instead of sending it back up in every pause, while a walk still cou
 minute and the work each minute adds stays the same. A minute at a walking pace counts even on its own:
 one minute at 90 steps takes the ratio down to 0.87 over the 5 minutes and back to 0.91 two minutes
 later. The intensity moves three pools, which every session pours into, so that any number of sessions
-add up:
+add up (in the code they are called fast, carry and late):
 
-- fast: working muscle's own glucose uptake, which needs no insulin and follows the effort within
+- effort: working muscle's own glucose uptake, which needs no insulin and follows the effort within
   minutes (time constant 5 minutes, after the heart-rate term of
   [Breton 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769710));
 - carry-over: what of that uptake lingers once the effort stops. It fills toward the intensity while
   you move and empties with a 40-minute time constant, so it is all but gone 2 hours after (the
   insulin-independent phase after exercise), and what a bout leaves grows with its length;
-- late: the raised insulin sensitivity of the hours after. It builds with the work done,
-  d(late)/dt = intensity x (1 - late) / 90 min, saturates, and fades with a 10-hour time constant
-  (Breton 2008; [Dalla Man 2009](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769836)). The saturation
-  makes each further session add less, as the muscle's glycogen to replace runs out.
+- recovery: the raised insulin sensitivity of the hours after. It builds with the work done,
+  d(recovery)/dt = intensity x (1 - recovery) / 90 min, saturates, and fades with a 10-hour time
+  constant (Breton 2008; [Dalla Man 2009](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769836)). The
+  saturation makes each further session add less, as the muscle's glycogen to replace runs out.
 
-The ratio is Breton's glucose equation held flat: the fast uptake takes out part of the insulin need,
-and the raised sensitivity divides what is left,
+The ratio is Breton's glucose equation held flat: the muscle's own uptake takes out part of the insulin
+need, and the raised sensitivity divides what is left,
 
-    ratio = max(floor, (1 - 2.5 x fast weight x (fast + carry-over)) / (1 + late weight x late))
+    ratio = max(floor, (1 - 2.5 x effort weight x (effort + carry-over)) / (1 + recovery weight x recovery))
 
-rounded to 0.01. The loop puts this ratio on the basal rate and on iobTH. The ISF takes the late part
-only, max(floor, 1 / (1 + late weight x late)), also rounded to 0.01: the fast part is glucose the
+rounded to 0.01. Its two parts are the effort part, 1 - 2.5 x effort weight x (effort + carry-over), the
+share of the need the working muscle leaves, and the recovery part, 1 / (1 + recovery weight x
+recovery). The loop puts the ratio on the basal rate and on iobTH. The ISF takes the recovery part only,
+max(floor, 1 / (1 + recovery weight x recovery)), also rounded to 0.01: the effort part is glucose the
 working muscle takes up without insulin, gone within an hour or two, while the insulin on board acts
 for hours, so dividing the ISF by it would tell the loop that all of that insulin works up to twice as
 well, and the loop would hold back insulin it needs once the walk ends. The drop during a walk still
@@ -525,8 +527,9 @@ the night after, the ISF's ratio too.
 
 Three settings replace the old activity scale factor: the lowest ratio (default 0.5, 0.2-1.0, where
 1.0 turns the curve off; the smaller of Zaharieva's two cuts, which were set 90 minutes ahead, while
-the curve can only follow the steps), and the weights of the fast part (fast and carry-over) and of the
-late part (default 1.0, 0-2, where 0 turns that part off).
+the curve can only follow the steps), and the weights of the effort part and of the recovery part
+(default 1.0, 0-2, where 0 turns that part off; their keys keep the parts' first names,
+`activity_fast_weight` and `activity_late_weight`, so the values set stay).
 The time constants and the 40 steps/min threshold are fixed.
 
 The steps are the phone's own step counter (StepService), or, with "Steps from smartphone sensor"
@@ -540,21 +543,26 @@ not running, which count as rest. The check that the phone moved in the last 15 
 a phone lying on a desk from reading as inactivity; the curve applies regardless, and inactivity is
 looked for only while the curve is at 1 (from the phone's counts, whichever device the curve uses).
 
-The graph menu on the home screen has an "Activity curve" graph (AutoISF, on the phone that loops). Its
-thick line is the ratio the loop put on the basal rate and iobTH, 1 when the monitor applied none (a
-temp target sets the ratio instead, or the monitor is off), above 1 for inactivity. It comes from the
-loop's own record of that multiplier (`ActivityMultiplierHistory`, two days), so it reaches back
-before an update. Beside it are the curve's fast part (orange) and late part (purple) before the
-floor, and the graph's label names only those two, "fast" and "late", in their colours. Down to the
-floor the late part is the ISF's ratio. The two parts are kept from each loop run in the preferences
-for a day (`ActivityCurveHistory`, at most one entry per 5 minutes, a stretch of equal values as its
-first and last entry) rather than in the database: a new database column needs a migration, and
-installing a build without it afterwards would make Room drop and rebuild the whole database (it falls
-back to that whenever a migration is missing). They start with the first loop runs of the version that
-keeps them (the curve itself carries on from its saved state), so before that the graph shows only the
-thick line. The graph runs from 0 to 0.2 above its highest value (at least 1), so that the lines, which
-rest at 1 without activity, stay clear of the top edge. Adding the graph keeps the graph menu's
-earlier choices: a new graph type now starts off instead of resetting them.
+The graph menu on the home screen has a "Physical activity" graph (AutoISF, on the phone that loops;
+named apart from the insulin's "Activity"). Its thick line is the ratio the loop put on the basal rate
+and iobTH, 1 when the monitor applied none (a temp target sets the ratio instead, or the monitor is
+off), above 1 for inactivity. It comes from the loop's own record of that multiplier
+(`ActivityMultiplierHistory`, two days), so it reaches back before an update. Beside it are the
+curve's effort part (orange) and recovery part (purple) before the floor, and the graph's label names
+only those two, "effort" and "recovery", in their colours. Down to the floor the recovery part is the
+ISF's ratio. The two parts are kept from each loop run in the preferences for two days
+(`ActivityCurveHistory`, at most one entry per 5 minutes, a stretch of equal values as its first and
+last entry) rather than in the database: a new database column needs a migration, and installing a
+build without it afterwards would make Room drop and rebuild the whole database (it falls back to that
+whenever a migration is missing). For the time before the first loop run that recorded them, they are
+worked out once per app start from the step counts in the database, the phone's or the watch's
+5-minute counts: each spread evenly over its minutes and run through the same curve with the current
+weights, after a day of counts before it to fill the pools. So after an update or a new install the
+graph shows the last two days at once; spread evenly, stop and go comes out lower there than in the
+loop's own record, and what the loop recorded is never replaced. The graph runs from 0 to 0.2 above
+its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
+top edge. Adding the graph keeps the graph menu's earlier choices: a new graph type now starts off
+instead of resetting them.
 
 ### Basal held back is not given back
 

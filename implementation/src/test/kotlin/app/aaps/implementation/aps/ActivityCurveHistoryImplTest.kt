@@ -1,5 +1,6 @@
 package app.aaps.implementation.aps
 
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityCurveHistory.Entry
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
@@ -82,17 +83,55 @@ class ActivityCurveHistoryImplTest : TestBase() {
     }
 
     @Test
-    fun readsAWindowWithTheEntryBeforeItAndKeepsADay() {
+    fun earlierEntriesFillOnlyTheTimeBeforeTheFirstRecordedOne() {
         val h = history()
-        for (i in 0..300) h.record(t0 + i * 5 * min, if (i % 2 == 0) 0.5 else 0.6, 0.9)  // 25 hours of changing values
-        val now = t0 + 300 * 5 * min
+        h.record(t0 + 60 * min, 0.7, 0.8)
+        h.record(t0 + 65 * min, 0.75, 0.8)
+        // worked out for the 90 minutes from t0, overlapping what the loop recorded
+        h.addEarlier(List(19) { i -> Entry(t0 + i * 5 * min, if (i in 4..6) 0.123 else 1.0, 0.9) })
+        assertThat(h.entries(0, Long.MAX_VALUE)).containsExactly(
+            Entry(t0, 1.0, 0.9),                                        // each stretch: its first and last entry
+            Entry(t0 + 15 * min, 1.0, 0.9),
+            Entry(t0 + 20 * min, 0.12, 0.9),
+            Entry(t0 + 30 * min, 0.12, 0.9),
+            Entry(t0 + 35 * min, 1.0, 0.9),
+            Entry(t0 + 55 * min, 1.0, 0.9),
+            Entry(t0 + 60 * min, 0.7, 0.8),                             // what the loop recorded stays
+            Entry(t0 + 65 * min, 0.75, 0.8)
+        ).inOrder()
+        // what is there already is not added a second time, and all of it survives a restart
+        val before = h.entries(0, Long.MAX_VALUE)
+        h.addEarlier(listOf(Entry(t0 + 10 * min, 0.1, 0.1)))
+        assertThat(history().entries(0, Long.MAX_VALUE)).isEqualTo(before)
+    }
+
+    @Test
+    fun earlierEntriesFillAnEmptyHistoryAndTheLoopCarriesOn() {
+        val h = history()
+        h.addEarlier(listOf(Entry(t0, 0.9, 0.95), Entry(t0 + 5 * min, 1.0, 0.96)))
+        h.record(t0 + 7 * min, 1.0, 0.97)
+        h.record(t0 + 10 * min, 1.0, 0.98)
+        assertThat(h.entries(0, Long.MAX_VALUE)).containsExactly(
+            Entry(t0, 0.9, 0.95),
+            Entry(t0 + 5 * min, 1.0, 0.96),
+            Entry(t0 + 7 * min, 1.0, 0.97),
+            Entry(t0 + 10 * min, 1.0, 0.98)
+        ).inOrder()
+    }
+
+    @Test
+    fun readsAWindowWithTheEntryBeforeItAndKeepsTwoDays() {
+        val h = history()
+        for (i in 0..600) h.record(t0 + i * 5 * min, if (i % 2 == 0) 0.5 else 0.6, 0.9)  // 50 hours of changing values
+        val now = t0 + 600 * 5 * min
         val window = h.entries(now - 60 * min, now)
         assertThat(window.first().time).isEqualTo(now - 65 * min)
         assertThat(window.last().time).isEqualTo(now)
         assertThat(window).hasSize(14)
-        // a day and the entry before it are kept
+        // two days and the entry before them are kept, also when earlier entries arrive
+        h.addEarlier(listOf(Entry(t0 - 5 * min, 0.3, 0.3)))
         val all = h.entries(0, Long.MAX_VALUE)
-        assertThat(all.first().time).isEqualTo(now - ActivityCurveHistoryImpl.KEEP_MS - 5 * min)
-        assertThat(all).hasSize(24 * 12 + 2)
+        assertThat(all.first().time).isEqualTo(now - ActivityCurveHistory.KEEP_MS - 5 * min)
+        assertThat(all).hasSize(48 * 12 + 2)
     }
 }
