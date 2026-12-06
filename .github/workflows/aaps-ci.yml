@@ -188,17 +188,37 @@ jobs:
 
       - name: Build APKs
         run: |
-              ./gradlew :app:assemble${{ env.BUILD_VARIANT }} :wear:assemble${{ env.BUILD_VARIANT }} \
-              -Dorg.gradle.jvmargs="-Xmx8g -XX:+UseParallelGC -Xss1024m" \
-              -Dkotlin.daemon.jvm.options="-Xmx2g" \
-              -Dkotlin.compiler.execution.strategy="in-process" \
-              -Dorg.gradle.daemon=true \
-              -Dorg.gradle.workers.max=8 \
-              -Dorg.gradle.caching=true \
-              -Pandroid.injected.signing.store.file="$RUNNER_TEMP/keystore/keystore.jks" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+              # Maven Central sometimes answers GitHub's shared runners with "429 Too Many Requests".
+              # Retry such download failures with growing pauses; what was downloaded stays, so each try gets further.
+              for attempt in 1 2 3 4; do
+                set +e
+                ./gradlew :app:assemble${{ env.BUILD_VARIANT }} :wear:assemble${{ env.BUILD_VARIANT }} \
+                -Dorg.gradle.jvmargs="-Xmx8g -XX:+UseParallelGC -Xss1024m" \
+                -Dkotlin.daemon.jvm.options="-Xmx2g" \
+                -Dkotlin.compiler.execution.strategy="in-process" \
+                -Dorg.gradle.daemon=true \
+                -Dorg.gradle.workers.max=8 \
+                -Dorg.gradle.caching=true \
+                -Dorg.gradle.internal.repository.max.retries=8 \
+                -Dorg.gradle.internal.repository.initial.backoff=2000 \
+                -Pandroid.injected.signing.store.file="$RUNNER_TEMP/keystore/keystore.jks" \
+                -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+                -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+                -Pandroid.injected.signing.key.password="$KEY_PASSWORD" 2>&1 | tee gradle-build.log
+                rc=${PIPESTATUS[0]}
+                set -e
+                if [ "$rc" -eq 0 ]; then exit 0; fi
+                if ! grep -qE "status code 429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Could not download|Read timed out|Connection reset" gradle-build.log; then
+                  echo "❌ Build failed (not a download problem)."
+                  exit "$rc"
+                fi
+                if [ "$attempt" -lt 4 ]; then
+                  echo "⚠️ Downloads failed on attempt $attempt; retrying in $((attempt * 60)) s..."
+                  sleep $((attempt * 60))
+                fi
+              done
+              echo "❌ Downloads still failing after 4 attempts."
+              exit 1
 
       - name: Rename APKs with version
         run: |
