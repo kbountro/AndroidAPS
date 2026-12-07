@@ -534,9 +534,14 @@ The time constants and the 40 steps/min threshold are fixed.
 
 The steps are the phone's own step counter (StepService), or, with "Steps from smartphone sensor"
 off, the watch's: the AAPS watch app (steps sampling on) now adds its last 10 completed minutes to the
-step messages it sends every 40 seconds, and the curve waits up to 3 minutes for a minute to arrive
+step messages it sends every 40 seconds, and the curve waits up to 10 minutes for a minute to arrive
 before counting it as no steps. The watch and phone apps have to be updated together, since an older
-phone app cannot read the watch's new messages. The phone's step counter is started at app start and,
+phone app cannot read the watch's new messages. The watch app places its counts the way the phone
+does (below): at the step counter's own time stamps, with counts that come more than a minute late
+spread over the time since. A watch that sleeps hands over minutes of steps at once when it wakes;
+placed on arrival, they all fell into one 5-minute block and one minute, so a walk could show at a
+running pace in the Steps graph and in the curve. The 10-minute wait (3 before) gives those steps
+time to reach the phone at the minutes they were taken. The phone's step counter is started at app start and,
 until it runs, again on every loop run: Android gives it only to an app that has the Physical activity
 permission and does not start it later by itself, so a permission granted after AAPS started used to
 leave the phone's steps at nothing until the next restart. While it is not running, the loop's log

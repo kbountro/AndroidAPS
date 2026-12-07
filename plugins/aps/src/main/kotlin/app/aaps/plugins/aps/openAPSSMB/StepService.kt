@@ -33,10 +33,11 @@ object StepService : SensorEventListener {
     const val MINUTES_TO_KEEP = 1440
 
     /**
-     * The AAPS watch app sends its last completed minutes every 40 seconds: the activity curve waits for them, but not for
-     * longer than this many minutes, after which minutes the watch has not sent count as no steps.
+     * The AAPS watch app sends its last completed minutes every 40 seconds while it is awake, and a watch that sleeps hands
+     * its steps over when it wakes, placed back at the minutes they were taken: the activity curve waits for them, but not
+     * for longer than this many minutes, after which minutes the watch has not sent count as no steps.
      */
-    const val WATCH_WAIT_MINUTES = 3
+    const val WATCH_WAIT_MINUTES = 10
 
     /** A step counter event stamped longer ago than this is taken as stamped on another clock ([eventTimeMs]). */
     private const val MAX_EVENT_AGE_MS = 3_600_000L
@@ -168,8 +169,9 @@ object StepService : SensorEventListener {
 
     /**
      * Takes the watch's counts for its last completed minutes, [steps], oldest first, the last one for minute [lastMinute].
-     * A completed minute's count is final, so the copies every message repeats change nothing; a lower count for a
-     * minute already held only comes from a restarted watch app that has forgotten it, and is ignored.
+     * A minute's count only grows (steps the watch hands over late are placed back at the minutes they were taken), so
+     * the copies every message repeats change nothing; a lower count for a minute already held only comes from a restarted
+     * watch app that has forgotten it, and is ignored.
      */
     @Synchronized
     fun recordWatchMinutes(lastMinute: Long, steps: List<Int>) {
