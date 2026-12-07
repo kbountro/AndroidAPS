@@ -56,6 +56,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         openAPSAutoISFPlugin.automationStateService = automationStateService
         openAPSAutoISFPlugin.activityMultiplierHistory = activityMultiplierHistory
         openAPSAutoISFPlugin.activityCurveHistory = activityCurveHistory
+        openAPSAutoISFPlugin.context = context
     }
 
     @Test

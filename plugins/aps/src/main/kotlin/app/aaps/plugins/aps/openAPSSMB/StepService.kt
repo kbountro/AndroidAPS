@@ -1,10 +1,17 @@
 package app.aaps.plugins.aps.openAPSSMB
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
 import android.util.Log
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -31,7 +38,18 @@ object StepService : SensorEventListener {
      */
     const val WATCH_WAIT_MINUTES = 3
 
+    /** A step counter event stamped longer ago than this is taken as stamped on another clock ([eventTimeMs]). */
+    private const val MAX_EVENT_AGE_MS = 3_600_000L
+
+    /** Whether the phone's step counter feeds this object, and if not, why ([listen]). */
+    enum class Sensing { NOT_STARTED, NO_PERMISSION, NO_SENSOR, REFUSED, LISTENING }
+
+    @Volatile var sensing = Sensing.NOT_STARTED
+        private set
+    private val sensingLock = Any()
+
     private var previousStepCount = -1
+    private var previousStepTimeMs = 0L
     private val stepsMap = LinkedHashMap<Long, Int>()
     private val minutesMap = LinkedHashMap<Long, Int>()
 
@@ -54,24 +72,67 @@ object StepService : SensorEventListener {
     /** The minute being filled now. */
     fun currentMinute(): Long = minuteAt(System.currentTimeMillis())
 
-    override fun onSensorChanged(sensorEvent: SensorEvent?) {
-        sensorEvent ?: return
-        recordStepCount(sensorEvent.values[0].toInt(), System.currentTimeMillis())
+    /**
+     * Starts listening to the phone's step counter, unless it already does, and notes in [sensing] how it went. Android
+     * hands the step counter only to an app that holds the Physical activity permission, and does not start it later by
+     * itself once the permission comes, so this is called at app start and again on every loop run.
+     */
+    fun listen(context: Context) {
+        synchronized(sensingLock) {
+            if (sensing == Sensing.LISTENING) return
+            val result = startListening(context)
+            if (result != sensing) Log.i(TAG, "Step counter: $result")
+            sensing = result
+        }
     }
 
-    /** Adds the steps since the sensor's previous running total, [stepCount], to the block and the minute of [timeMs]. */
+    private fun startListening(context: Context): Sensing {
+        if (context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) return Sensing.NO_PERMISSION
+        val sensorManager = context.getSystemService(SensorManager::class.java) ?: return Sensing.NO_SENSOR
+        val stepCounter = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return Sensing.NO_SENSOR
+        return if (sensorManager.registerListener(this, stepCounter, SensorManager.SENSOR_DELAY_NORMAL)) Sensing.LISTENING else Sensing.REFUSED
+    }
+
+    override fun onSensorChanged(sensorEvent: SensorEvent?) {
+        sensorEvent ?: return
+        recordStepCount(sensorEvent.values[0].toInt(), eventTimeMs(sensorEvent.timestamp, SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis()))
+    }
+
+    /**
+     * The clock time of a step counter event stamped [eventNanos] on the time since boot, which reads [elapsedNanos] when
+     * the clock reads [nowMs]: the time of the event's last step. A sleeping phone's step counter keeps counting and hands
+     * over its events when the phone wakes, minutes later, so the time they arrive says little. [nowMs] for a stamp that
+     * cannot be on that clock: in the future, or more than [MAX_EVENT_AGE_MS] ago.
+     */
+    internal fun eventTimeMs(eventNanos: Long, elapsedNanos: Long, nowMs: Long): Long {
+        val ageMs = (elapsedNanos - eventNanos) / 1_000_000
+        return if (ageMs in 0..MAX_EVENT_AGE_MS) nowMs - ageMs else nowMs
+    }
+
+    /**
+     * Adds the steps since the sensor's previous running total, [stepCount], counted at [timeMs]. Steps counted within a
+     * minute of the previous total go to the minute of [timeMs]. Steps that come later than that may have been taken at
+     * any time since: a phone whose step counter keeps no events while it sleeps hands over in one go what it counted
+     * meanwhile. They are spread evenly over the time since the previous total (the last 24 hours at most), rather than
+     * put in one minute, where they would read as a burst far above the pace walked.
+     */
     @Synchronized
     internal fun recordStepCount(stepCount: Int, timeMs: Long) {
-        val now = blockAt(timeMs)
-        val minute = minuteAt(timeMs)
         if (previousStepCount >= 0) {
             // The running total counts from boot: should it ever start again, count nothing rather than a negative block.
             val recentStepCount = max(0, stepCount - previousStepCount)
-            stepsMap[now] = (stepsMap[now] ?: 0) + recentStepCount
-            minutesMap[minute] = (minutesMap[minute] ?: 0) + recentStepCount
+            val from = if (timeMs - previousStepTimeMs > ONE_MINUTE_MS) max(previousStepTimeMs, timeMs - MINUTES_TO_KEEP * ONE_MINUTE_MS) else timeMs
+            for ((minute, steps) in spread(recentStepCount, from, timeMs)) {
+                minutesMap[minute] = (minutesMap[minute] ?: 0) + steps
+                val block = (minute / 5.0).roundToLong() // the block the whole minute lies in: both are centred on their marks
+                stepsMap[block] = (stepsMap[block] ?: 0) + steps
+            }
         }
         previousStepCount = stepCount
+        previousStepTimeMs = timeMs
 
+        val now = blockAt(timeMs)
+        val minute = minuteAt(timeMs)
         if (stepsMap.size > BLOCKS_TO_KEEP) {
             val removeBefore = now - BLOCKS_TO_KEEP
             stepsMap.entries.removeIf { it.key < removeBefore }
@@ -79,6 +140,29 @@ object StepService : SensorEventListener {
         if (minutesMap.size > MINUTES_TO_KEEP) {
             val removeBefore = minute - MINUTES_TO_KEEP
             minutesMap.entries.removeIf { it.key < removeBefore }
+        }
+    }
+
+    /**
+     * [steps] spread evenly over the time after [fromMs] up to [toMs], as (minute, steps) for each minute that gets any,
+     * adding up to [steps]; all of them in the minute of [toMs] when that time is empty.
+     */
+    private fun spread(steps: Int, fromMs: Long, toMs: Long): List<Pair<Long, Int>> {
+        if (steps <= 0) return emptyList()
+        if (toMs <= fromMs) return listOf(minuteAt(toMs) to steps)
+        val span = (toMs - fromMs).toDouble()
+        val result = ArrayList<Pair<Long, Int>>()
+        var given = 0
+        var minute = minuteAt(fromMs)
+        while (true) {
+            val end = min(toMs, minute * ONE_MINUTE_MS + ONE_MINUTE_MS / 2) // where this minute ends, or the time does
+            val due = if (end == toMs) steps else ((end - fromMs) / span * steps).roundToInt() // rounding the running total
+            if (due > given) {
+                result += minute to (due - given)
+                given = due
+            }
+            if (end == toMs) return result
+            minute++
         }
     }
 
@@ -111,6 +195,7 @@ object StepService : SensorEventListener {
         minutesMap.clear()
         watchMinutesMap.clear()
         previousStepCount = -1
+        previousStepTimeMs = 0L
     }
 
     @Synchronized

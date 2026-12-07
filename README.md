@@ -536,7 +536,17 @@ The steps are the phone's own step counter (StepService), or, with "Steps from s
 off, the watch's: the AAPS watch app (steps sampling on) now adds its last 10 completed minutes to the
 step messages it sends every 40 seconds, and the curve waits up to 3 minutes for a minute to arrive
 before counting it as no steps. The watch and phone apps have to be updated together, since an older
-phone app cannot read the watch's new messages. The pools move on every loop run, over the completed
+phone app cannot read the watch's new messages. The phone's step counter is started at app start and,
+until it runs, again on every loop run: Android gives it only to an app that has the Physical activity
+permission and does not start it later by itself, so a permission granted after AAPS started used to
+leave the phone's steps at nothing until the next restart. While it is not running, the loop's log
+says so, and why, where it would give the phone's steps. Each count is placed at the time the step
+counter stamped it (the time of its last step), not when it arrived: a phone that sleeps hands over
+minutes of counts at once when it wakes, and placed on arrival they all fell into one minute and read
+as a burst far above the pace walked (an intensity of 2 at most, so 5 minutes of brisk walking counted
+half or less, while a few steps around the house could count as activity). Counts that still come more
+than a minute after the previous one, from a step counter that keeps no counts while the phone sleeps,
+are spread evenly over the time since (the last 24 hours at most). The pools move on every loop run, over the completed
 minutes since the last one (StepService now keeps 24 hours of minutes beside its 5-minute blocks, behind
 a lock), also while the monitor is off, a high temp target sets the ratio or the phone lies still. They are kept in the preferences, so a restart loses only the steps of the time the app was
 not running, which count as rest. The check that the phone moved in the last 15 minutes now only keeps

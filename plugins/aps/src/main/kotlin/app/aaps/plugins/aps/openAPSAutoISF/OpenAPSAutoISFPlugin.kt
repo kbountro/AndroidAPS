@@ -144,6 +144,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     @Inject lateinit var automationStateService: AutomationStateInterface
     @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     @Inject lateinit var activityCurveHistory: ActivityCurveHistory
+    @Inject lateinit var context: Context
 
     // last values
     override var lastAPSRun: Long = 0
@@ -680,6 +681,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     fun activityMonitor(isTempTarget: Boolean, bg: Double, target_bg: Double, now: Int): Double
     {
+        // Android starts the phone's step counter only for an app that has the Physical activity permission already:
+        // should it have come after the app started, start it now.
+        StepService.listen(context)
        if (preferences.get(BooleanKey.ActivityMonitorShowStepsFromSmartphone)) {
             val nowMillis = System.currentTimeMillis()
             val stepsCount = SC(
@@ -722,7 +726,14 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             backfillCurveParts(dateUtil.now(), activityEffortWeight, activityRecoveryWeight)
         }
         val lastFiveMinutes = StepService.completedMinutesAfter(horizon - 6, fromWatch).filter { it.first < horizon }.sumOf { it.second }
-        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}, ${if (fromWatch) "watch" else "phone"} $lastFiveMinutes steps in the last 5 min)"
+        val stepsLog = if (fromWatch) "watch $lastFiveMinutes steps in the last 5 min" else when (StepService.sensing) {
+            StepService.Sensing.LISTENING     -> "phone $lastFiveMinutes steps in the last 5 min"
+            StepService.Sensing.NO_PERMISSION -> "phone step counter off: AAPS lacks the Physical activity permission"
+            StepService.Sensing.NO_SENSOR     -> "phone step counter off: the phone has none"
+            StepService.Sensing.REFUSED       -> "phone step counter off: Android refused it"
+            StepService.Sensing.NOT_STARTED   -> "phone step counter not started"
+        }
+        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}, $stepsLog)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)

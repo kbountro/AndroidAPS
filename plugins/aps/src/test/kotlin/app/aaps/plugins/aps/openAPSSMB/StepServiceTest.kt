@@ -29,6 +29,43 @@ class StepServiceTest {
     }
 
     @Test
+    fun stepsThatComeMoreThanAMinuteAfterThePreviousCountAreSpreadOverTheTimeSince() {
+        StepService.recordStepCount(10_000, t0)
+        StepService.recordStepCount(10_500, t0 + 5 * minute)  // a phone that slept 5 minutes hands over 500 steps at once
+        // half a minute each in the minutes the time starts and ends in, a whole one in each of the 4 between
+        assertThat(StepService.completedMinutesAfter(0, timeMs = t0 + 6 * minute))
+            .containsExactly(m0 to 50, m0 + 1 to 100, m0 + 2 to 100, m0 + 3 to 100, m0 + 4 to 100, m0 + 5 to 50).inOrder()
+        // the 5-minute blocks get the same: the block of minutes m0 + 3 to m0 + 7, and the one of m0 - 2 to m0 + 2
+        assertThat(StepService.stepsInLastBlocks(1, t0 + 6 * minute)).isEqualTo(250)
+        assertThat(StepService.stepsInLastBlocks(2, t0 + 6 * minute)).isEqualTo(500)
+    }
+
+    @Test
+    fun aSpreadKeepsEveryStep() {
+        StepService.recordStepCount(10_000, t0 + 10_000)
+        StepService.recordStepCount(10_007, t0 + 160_000)     // 7 steps over 150 seconds: 20, 60, 60 and 10 seconds of minutes
+        assertThat(StepService.completedMinutesAfter(0, timeMs = t0 + 5 * minute)).containsExactly(m0 to 1, m0 + 1 to 3, m0 + 2 to 3).inOrder()
+    }
+
+    @Test
+    fun aCountAfterALongSilenceIsSpreadOverTheLastDayAtMost() {
+        StepService.recordStepCount(0, t0)
+        StepService.recordStepCount(2_880, t0 + 2 * 1440 * minute)
+        val completed = StepService.completedMinutesAfter(0, timeMs = t0 + (2 * 1440 + 1) * minute)
+        assertThat(completed.first().first).isEqualTo(m0 + 1440)
+        assertThat(completed.sumOf { it.second }).isEqualTo(2_880)
+    }
+
+    @Test
+    fun aCountIsPlacedAtTheTimeTheStepCounterStampedIt() {
+        val now = t0 + 10 * minute
+        val elapsed = 50_000_000_000_000L                                                                  // nanoseconds since boot
+        assertThat(StepService.eventTimeMs(elapsed - 240_000_000_000L, elapsed, now)).isEqualTo(now - 4 * minute) // 4 minutes before it came
+        assertThat(StepService.eventTimeMs(elapsed + 1_000_000_000L, elapsed, now)).isEqualTo(now)               // in the future: another clock
+        assertThat(StepService.eventTimeMs(elapsed - 7_200_000_000_000L, elapsed, now)).isEqualTo(now)           // 2 hours ago: another clock
+    }
+
+    @Test
     fun aRunningTotalThatStartsAgainCountsNothing() {
         StepService.recordStepCount(10_000, t0)
         StepService.recordStepCount(10_100, t0 + 10_000)
