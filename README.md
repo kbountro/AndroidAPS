@@ -562,7 +562,9 @@ graph shows the last two days at once; spread evenly, stop and go comes out lowe
 loop's own record, and what the loop recorded is never replaced. The graph runs from 0 to 0.2 above
 its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
 top edge. Adding the graph keeps the graph menu's earlier choices: a new graph type now starts off
-instead of resetting them.
+instead of resetting them. The other lower graphs' labels name their lines in their colours too,
+except deviations and the deviation slope, which are drawn in several colours and keep the plain text
+colour.
 
 ### Basal held back is not given back
 

@@ -128,16 +128,23 @@ class OverviewMenusImpl @Inject constructor(
         const val MAX_GRAPHS = 5 // including main
     }
 
+    /** The label of a lower graph: the names of what it shows, each in the colour its line is drawn in. */
     override fun enabledTypes(graph: Int): CharSequence {
         val r = SpannableStringBuilder()
+        fun appendColoured(text: String, @AttrRes colour: Int) = r.append(text, ForegroundColorSpan(rh.gac(colour)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         for (type in CharTypeData.entries)
             if (isActiveCharTypeData(graph,type.ordinal) && type.secondary) {
-                if (type == CharTypeData.ACT_CURVE) {
+                when (type) {
                     // the activity curve's graph names its two parts only, each in its colour: the thick line is the ratio applied
-                    r.append(rh.gs(R.string.activity_curve_effort), ForegroundColorSpan(rh.gac(app.aaps.core.ui.R.attr.activityEffortColor)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    r.append(" ")
-                    r.append(rh.gs(R.string.activity_curve_recovery), ForegroundColorSpan(rh.gac(app.aaps.core.ui.R.attr.activityRecoveryColor)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                } else r.append(rh.gs(type.shortnameId))
+                    CharTypeData.ACT_CURVE -> {
+                        appendColoured(rh.gs(R.string.activity_curve_effort), app.aaps.core.ui.R.attr.activityEffortColor)
+                        r.append(" ")
+                        appendColoured(rh.gs(R.string.activity_curve_recovery), app.aaps.core.ui.R.attr.activityRecoveryColor)
+                    }
+                    // drawn in several colours (deviations by their kind, the slope up and down): no one colour names them
+                    CharTypeData.DEV, CharTypeData.DEVSLOPE -> r.append(rh.gs(type.shortnameId))
+                    else -> appendColoured(rh.gs(type.shortnameId), type.attrId)
+                }
                 r.append(" ")
             }
         return r
