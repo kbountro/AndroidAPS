@@ -553,6 +553,23 @@ not running, which count as rest. The check that the phone moved in the last 15 
 a phone lying on a desk from reading as inactivity; the curve applies regardless, and inactivity is
 looked for only while the curve is at 1 (from the phone's counts, whichever device the curve uses).
 
+A workout the steps cannot see, such as a gym session, a ride or a swim, can be marked by hand with two
+automation actions: "Start workout" (an intensity, 1.0 unless set otherwise, and a time after which it
+ends by itself, 90 minutes unless set otherwise) and "End workout". From the start until the end the
+curve counts every minute at the workout's intensity at least, so the workout moves the pools as steps
+at that pace would; steps during it count only where they make a minute more intense, so walking
+between machines adds nothing on top. Intensity 1 is the curve's vigorous level (about 6 METs, as 130
+steps a minute) and 2 its top. The longer the workout runs, the more the pools fill, with less for
+each further minute as the late pool saturates: at intensity 1, the late pool at the end of 45 minutes
+is about two thirds of what 90 minutes leave, after 150 minutes about a quarter more. Automations set
+up as user actions show as buttons on the home screen, so one press of an automation holding "Start
+workout" alone gives the default workout, and a pair, "Start workout" with a time long enough and "End
+workout", counts the workout as long as it lasts. A workout started again replaces the one running
+(what the curve counted of it stays), and the loop's log names a running workout. It counts from the
+press on: pressed afterwards, it puts the workout later than it was. Its ratio applies on top of
+whatever a profile switch has set, so an older automation for the same workout should go, and a temp
+target above 99 mg/dL keeps the ratio off while it runs, as for steps (the pools fill all the same).
+
 The graph menu on the home screen has a "Physical activity" graph (AutoISF, on the phone that loops;
 named apart from the insulin's "Activity"). Its thick line is the ratio the loop put on the basal rate
 and iobTH, 1 when the monitor applied none (a temp target sets the ratio instead, or the monitor is

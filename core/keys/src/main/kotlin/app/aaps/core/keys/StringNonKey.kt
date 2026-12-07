@@ -21,5 +21,7 @@ enum class StringNonKey(
     /** The AutoISF activity curve's pools and the minute of steps they are updated through (ActivityCurve.encode). */
     ActivityCurveState("activity_curve_minutes", defaultValue = "", exportable = false),
     /** The activity curve over the last day, for the overview's graph (ActivityCurveHistory). */
-    ActivityCurveHistory("activity_curve_history", defaultValue = "", exportable = false)
+    ActivityCurveHistory("activity_curve_history", defaultValue = "", exportable = false),
+    /** The last workout marked by hand for the activity curve (ActivityWorkout.encode), or empty. */
+    ActivityWorkout("activity_workout", defaultValue = "", exportable = false)
 }

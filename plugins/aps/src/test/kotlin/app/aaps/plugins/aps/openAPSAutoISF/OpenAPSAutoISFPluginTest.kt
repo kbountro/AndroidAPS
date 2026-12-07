@@ -5,6 +5,7 @@ import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.SC
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
+import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
 import app.aaps.core.interfaces.aps.OapsProfileAutoIsf
 import app.aaps.core.interfaces.automation.AutomationStateInterface
@@ -86,6 +87,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         //`when`(PhoneMovementDetector.phoneMoved()).thenReturn(false)
         StepService.clear()
         whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn("")
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn("")
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.5)
         whenever(preferences.get(DoubleKey.ActivityFastWeight)).thenReturn(1.0)
         whenever(preferences.get(DoubleKey.ActivityLateWeight)).thenReturn(1.0)
@@ -122,6 +124,12 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead
+        // A workout marked by hand 20 minutes ago, with no steps at all: the curve applies all the same
+        StepService.clear()
+        whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn("")
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.0)
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 20 * 60_000L, now + 70 * 60_000L, 1.0).encode())
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7) // at the floor
         StepService.clear()
     }
 

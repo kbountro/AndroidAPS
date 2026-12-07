@@ -200,4 +200,12 @@
     <string name="select_state_value">Select state value</string>
     <string name="state_name_label">State name</string>
     <string name="state_value_label">State value</string>
+    <string name="start_workout">Start workout</string>
+    <string name="end_workout">End workout</string>
+    <string name="start_workout_description">Start workout: intensity %1$s, ends after %2$d min</string>
+    <string name="workout_intensity">Intensity\n(1 = vigorous, about 6 METs)</string>
+    <string name="workout_ends_after">Ends by itself after [min]</string>
+    <string name="workout_until">Workout until %1$s</string>
+    <string name="workout_ended">Workout ended</string>
+    <string name="no_workout_running">No workout running</string>
 </resources>

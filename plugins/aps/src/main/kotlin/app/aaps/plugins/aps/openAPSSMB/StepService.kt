@@ -64,7 +64,7 @@ object StepService : SensorEventListener {
     private fun blockAt(timeMs: Long): Long = (timeMs / FIVE_MINUTES_MS.toDouble()).roundToLong()
 
     /** The minute [timeMs] falls in; minutes are centred on the minute marks. */
-    private fun minuteAt(timeMs: Long): Long = (timeMs / ONE_MINUTE_MS.toDouble()).roundToLong()
+    internal fun minuteAt(timeMs: Long): Long = (timeMs / ONE_MINUTE_MS.toDouble()).roundToLong()
 
     /** The 5-minute block being filled now. */
     fun currentBlock(): Long = blockAt(System.currentTimeMillis())

@@ -26,6 +26,10 @@ import kotlin.math.round
  * Every session pours into the same pools, so any number of sessions add up, each on top of what the earlier ones left;
  * the late pool's saturation makes each further session add less.
  *
+ * A workout marked by hand (the automation action "Start workout") counts each of its minutes at its intensity at least:
+ * the step counter cannot see a gym session, a ride or a swim. Steps during it count only where they make a minute more
+ * intense, so walking between machines adds nothing on top. The longer it runs, the more the pools fill.
+ *
  * The ratio is Breton's glucose equation held flat: the fast uptake takes out part of the insulin need and the raised
  * sensitivity divides what is left,
  *
@@ -61,6 +65,9 @@ internal object ActivityCurve {
     /** The pools take the average of this many minutes' intensities: the minute's own and those of the minutes before. */
     const val SMOOTHING_MINUTES = 5
 
+    /** The highest intensity a minute counts: running at 180 steps/min, or a workout marked at its top. */
+    const val MAX_INTENSITY = 2.0
+
     data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0)
 
     /**
@@ -72,7 +79,7 @@ internal object ActivityCurve {
         !(stepsPerMinute > THRESHOLD_STEPS_PER_MINUTE) -> 0.0
         stepsPerMinute <= 100.0                         -> 0.4 * (stepsPerMinute - THRESHOLD_STEPS_PER_MINUTE) / (100.0 - THRESHOLD_STEPS_PER_MINUTE)
         stepsPerMinute <= 130.0                         -> 0.4 + 0.6 * (stepsPerMinute - 100.0) / 30.0
-        else                                            -> min(2.0, 1.0 + 0.02 * (stepsPerMinute - 130.0))
+        else                                            -> min(MAX_INTENSITY, 1.0 + 0.02 * (stepsPerMinute - 130.0))
     }
 
     /** The pools after one minute at intensity [u], exact for an even effort over the minute. */
@@ -102,11 +109,15 @@ internal object ActivityCurve {
     /**
      * Brings [state], last updated through minute [lastMinute], up to the minute before [currentMinute] (the last
      * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), from the minute after
-     * [neededAfter] on. Minutes that are missing (no steps, or from before the app was running) count as no steps. Each
-     * minute moves the pools at the average intensity of its [SMOOTHING_MINUTES] minutes; minutes already counted are
-     * not counted again, but still take part in the averages after them. Returns the new last minute and pools.
+     * [neededAfter] on. Minutes that are missing (no steps, or from before the app was running) count as no steps, except
+     * the minutes of a workout marked by hand, [workout], which count at [workoutIntensity] at least. Each minute moves
+     * the pools at the average intensity of its [SMOOTHING_MINUTES] minutes; minutes already counted are not counted
+     * again, but still take part in the averages after them. Returns the new last minute and pools.
      */
-    fun advance(lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>): Pair<Long, State> {
+    fun advance(
+        lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>,
+        workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
+    ): Pair<Long, State> {
         val target = currentMinute - 1
         if (target <= lastMinute) return lastMinute to state
         // each minute's own intensity, where it has one
@@ -116,6 +127,9 @@ internal object ActivityCurve {
             val u = intensity(n.toDouble())
             if (u > 0.0) own[minute] = u
         }
+        if (workoutIntensity > 0.0)
+            for (minute in max(workout.first, neededAfter(lastMinute) + 1)..min(workout.last, target))
+                own[minute] = max(own[minute] ?: 0.0, min(MAX_INTENSITY, workoutIntensity))
         // the minutes to count whose average is above 0: each minute with an intensity and the ones after it in reach
         val moving = sortedSetOf<Long>()
         for (minute in own.keys)

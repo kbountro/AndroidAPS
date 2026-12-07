@@ -1,19 +1,23 @@
 package app.aaps.plugins.aps.openAPSAutoISF
 
+import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.plugins.aps.openAPSAutoISF.ActivityCurve.State
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
 class ActivityCurveTest {
 
-    /** Runs the curve a minute at a time over [steps] (steps in minute 1, 2, ...), as a loop running every minute would. */
-    private fun run(steps: List<Int>, start: State = State()): List<State> {
+    /**
+     * Runs the curve a minute at a time over [steps] (steps in minute 1, 2, ...), as a loop running every minute would,
+     * with a workout marked by hand over the minutes [workout] at [workoutIntensity].
+     */
+    private fun run(steps: List<Int>, start: State = State(), workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0): List<State> {
         val minutes = steps.mapIndexed { i, n -> (i + 1).toLong() to n }.filter { it.second > 0 }
         val out = mutableListOf<State>()
         var last = 0L
         var state = start
         for (m in 1L..steps.size) {
-            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > ActivityCurve.neededAfter(last) && it.first <= m })
+            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > ActivityCurve.neededAfter(last) && it.first <= m }, workout, workoutIntensity)
             last = l
             state = s
             out.add(s)
@@ -197,6 +201,50 @@ class ActivityCurveTest {
         assertThat(ActivityCurve.effortPart(s[29], 1.0)).isEqualTo(0.0)
         assertThat(ActivityCurve.effortPart(s[509], 1.0)).isWithin(0.001).of(1.0)
         for (i in s.indices) assertThat(ratio(s[i])).isAtMost(ActivityCurve.isfRatio(s[i], 1.0, 0.5))
+    }
+
+    @Test
+    fun aWorkoutMarkedByHandCountsAsStepsAtItsIntensityWould() {
+        // 45 minutes marked at intensity 1 with no steps, against 45 minutes at 130 steps/min, which is intensity 1
+        val walked = run(minutes(130, 45) + minutes(0, 300))
+        val marked = run(minutes(0, 345), workout = 1L..45L, workoutIntensity = 1.0)
+        for (i in walked.indices) {
+            assertThat(marked[i].fast).isWithin(1e-12).of(walked[i].fast)
+            assertThat(marked[i].carry).isWithin(1e-12).of(walked[i].carry)
+            assertThat(marked[i].late).isWithin(1e-12).of(walked[i].late)
+        }
+        // the longer it runs, the more the late pool fills, less and less for each further minute
+        val late = listOf(30L, 60L, 90L, 120L).map { length -> run(minutes(0, length.toInt()), workout = 1L..length, workoutIntensity = 1.0).last().late }
+        for (i in 1 until late.size) assertThat(late[i]).isGreaterThan(late[i - 1])
+        assertThat(late[3] - late[2]).isLessThan(late[1] - late[0])
+    }
+
+    @Test
+    fun stepsDuringAWorkoutCountOnlyWhereTheyAreMoreIntense() {
+        val workoutOnly = run(minutes(0, 60), workout = 1L..30L, workoutIntensity = 1.0)
+        // walking between machines (110 steps/min, intensity 0.6) adds nothing on top of the workout
+        val withWalking = run(minutes(110, 30) + minutes(0, 30), workout = 1L..30L, workoutIntensity = 1.0)
+        assertThat(withWalking.last().late).isWithin(1e-12).of(workoutOnly.last().late)
+        // running at 160 steps/min (intensity 1.6) counts as the run, above the workout's 1
+        val running = run(minutes(160, 30) + minutes(0, 30))
+        val runningInWorkout = run(minutes(160, 30) + minutes(0, 30), workout = 1L..30L, workoutIntensity = 1.0)
+        assertThat(runningInWorkout.last().late).isWithin(1e-12).of(running.last().late)
+        // and steps after the workout count as usual
+        val walkAfter = run(minutes(0, 30) + minutes(130, 30), workout = 1L..30L, workoutIntensity = 1.0)
+        assertThat(walkAfter.last().late).isGreaterThan(workoutOnly.last().late)
+    }
+
+    @Test
+    fun aWorkoutRoundTripsAndABadOneIsIgnored() {
+        val workout = ActivityWorkout(1_700_000_000_000L, 1_700_005_400_000L, 1.0)
+        assertThat(ActivityWorkout.decode(workout.encode())).isEqualTo(workout)
+        assertThat(workout.isRunning(1_700_000_000_000L)).isTrue()
+        assertThat(workout.isRunning(1_700_005_400_000L)).isFalse()
+        assertThat(ActivityWorkout.decode("")).isNull()
+        assertThat(ActivityWorkout.decode("1,2")).isNull()
+        assertThat(ActivityWorkout.decode("5,5,1.0")).isNull()       // ended as it started
+        assertThat(ActivityWorkout.decode("1,2,0.0")).isNull()
+        assertThat(ActivityWorkout.decode("1,2,NaN")).isNull()
     }
 
     @Test

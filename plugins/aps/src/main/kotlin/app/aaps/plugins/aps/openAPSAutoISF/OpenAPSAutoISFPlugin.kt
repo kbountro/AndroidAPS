@@ -26,6 +26,7 @@ import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
+import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.DuraIsfStart
@@ -712,7 +713,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             ?: ((horizon - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
         val storedMinute = if (stored.first >= currentMinute) currentMinute - 1 else stored.first // should the clock go back, carry on from now
         val minutes = StepService.completedMinutesAfter(ActivityCurve.neededAfter(storedMinute), fromWatch)
-        val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes)
+        // A workout marked by hand (automation "Start workout"): its minutes count at its intensity at least.
+        val workout = ActivityWorkout.decode(preferences.get(StringNonKey.ActivityWorkout))
+        val workoutMinutes = workout?.let { StepService.minuteAt(it.start) until StepService.minuteAt(it.end) } ?: LongRange.EMPTY
+        val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, workoutMinutes, workout?.intensity ?: 0.0)
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
         val activityEffortWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
         val activityRecoveryWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
@@ -733,7 +737,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             StepService.Sensing.REFUSED       -> "phone step counter off: Android refused it"
             StepService.Sensing.NOT_STARTED   -> "phone step counter not started"
         }
-        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}, $stepsLog)"
+        val workoutLog = if (workout?.isRunning(System.currentTimeMillis()) == true)
+            ", workout at intensity ${round(workout.intensity, 1)} until ${dateUtil.timeString(workout.end)}" else ""
+        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}, $stepsLog$workoutLog)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)

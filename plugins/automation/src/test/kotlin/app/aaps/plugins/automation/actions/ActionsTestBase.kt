@@ -36,6 +36,14 @@ ActionsTestBase : TestBaseWithProfile() {
                 it.dateUtil = dateUtil
                 it.persistenceLayer = persistenceLayer
             }
+            if (it is ActionStartWorkout) {
+                it.preferences = preferences
+                it.dateUtil = dateUtil
+            }
+            if (it is ActionEndWorkout) {
+                it.preferences = preferences
+                it.dateUtil = dateUtil
+            }
             if (it is ActionStartTempTarget) {
                 it.activePlugin = activePlugin
                 it.persistenceLayer = persistenceLayer
