@@ -239,9 +239,9 @@
     <!-- <string name="activity_detection_summary" formatted="false">If activity is detected in form of steps, sensitivity and basal are reduced by up to 30%; in case of inactivity, both are increased by up to 20%.\nDuring TempTarget (in)activity will not be monitored.</string> -->
     <string name="key_app_start" translatable="false">app_start</string>
     <string name="activity_floor_title">Lowest activity sensitivity ratio</string>
-    <string name="activity_floor_summary">Default: 0.5\nThe activity curve never takes its ratios below this: the one on the basal rate and iobTH, and the ISF\'s.\n1.0 turns the activity curve off.</string>
+    <string name="activity_floor_summary">Default: 0.5\nThe activity curve never takes its ratios below this: the one on the basal rate, and the one on the ISF and iobTH.\n1.0 turns the activity curve off.</string>
     <string name="activity_fast_weight_title">Weight of the activity curve\'s effort part</string>
-    <string name="activity_fast_weight_summary">Default: 1.0\nScales the effort part: working muscle taking up glucose without insulin, while you move and for up to about 2 hours after. It acts on the basal rate and iobTH, not on the ISF.\n0 turns it off.</string>
+    <string name="activity_fast_weight_summary">Default: 1.0\nScales the effort part: working muscle taking up glucose without insulin, while you move and for up to about 2 hours after. It acts on the basal rate, not on the ISF or iobTH.\n0 turns it off.</string>
     <string name="activity_late_weight_title">Weight of the activity curve\'s recovery part</string>
     <string name="activity_late_weight_summary">Default: 1.0\nScales the recovery part: the raised insulin sensitivity of the hours after activity, which builds with the work done and fades over about 10 hours. It acts on the basal rate, iobTH and the ISF.\n0 turns it off.</string>
     <string name="inactivity_scale_factor_title">Scale factor for final inactivity sensitivity</string>

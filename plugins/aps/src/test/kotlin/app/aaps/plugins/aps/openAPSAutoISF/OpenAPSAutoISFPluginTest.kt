@@ -134,6 +134,16 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun iobThTakesTheRatioTheIsfTakes() {
+        // during activity the curve's recovery part (here 0.86), not the whole ratio at the floor (0.5): the effort part
+        // is glucose the muscle takes up without insulin, which the cut basal rate already allows for
+        whenever(preferences.get(DoubleKey.ActivityMonitorIsfRatio)).thenReturn(0.86)
+        assertThat(openAPSAutoISFPlugin.iobThRatio(0.5, monitorApplies = true)).isEqualTo(0.86)
+        // a temp target's ratio, as before
+        assertThat(openAPSAutoISFPlugin.iobThRatio(0.8, monitorApplies = false)).isEqualTo(0.8)
+    }
+
+    @Test
     fun withinISFLimitsTest() {
         val autoIsfMin = 0.7
         val autoIsfMax = 1.2

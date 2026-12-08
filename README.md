@@ -470,8 +470,8 @@ used by the other insulin models is unchanged.
 
 ## The activity curve
 
-AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, iobTH x
-ratio, and the ISF divided by the curve's recovery part, see below) with a continuous curve built from
+AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, and the
+ISF divided and iobTH multiplied by the curve's recovery part, see below) with a continuous curve built from
 exercise physiology (`ActivityCurve` in plugins/aps), in place of its two steps (0.7, or 0.85, while the
 last 5 to 60 minutes held enough steps, and 1 again as soon as they did not). The basal it takes off
 is not given back when it fades (see the end of this section).
@@ -508,11 +508,13 @@ need, and the raised sensitivity divides what is left,
 
 rounded to 0.01. Its two parts are the effort part, 1 - 2.5 x effort weight x (effort + carry-over), the
 share of the need the working muscle leaves, and the recovery part, 1 / (1 + recovery weight x
-recovery). The loop puts the ratio on the basal rate and on iobTH. The ISF takes the recovery part only,
+recovery). The loop puts the ratio on the basal rate. The ISF and iobTH take the recovery part only,
 max(floor, 1 / (1 + recovery weight x recovery)), also rounded to 0.01: the effort part is glucose the
-working muscle takes up without insulin, gone within an hour or two, while the insulin on board acts
-for hours, so dividing the ISF by it would tell the loop that all of that insulin works up to twice as
-well, and the loop would hold back insulin it needs once the walk ends. The drop during a walk still
+working muscle takes up without insulin, gone within an hour or two, which the cut basal rate already
+allows for. It makes no unit of insulin work better: the insulin on board acts for hours, so dividing
+the ISF by it would tell the loop that all of that insulin works up to twice as well, and the loop
+would hold back insulin it needs once the walk ends; cutting iobTH by it (as before, halving iobTH at
+the floor during exercise) counted the same glucose a second time. The drop during a walk still
 reaches the loop through the CGM readings. The strength 2.5 and the 90-minute dose constant are
 estimates: with them a brisk walk takes out at least half the insulin need, like the 50% and 80% basal
 cuts for aerobic exercise that [Zaharieva 2019](https://pubmed.ncbi.nlm.nih.gov/30796112) tested, and 45 minutes of running leaves
@@ -576,8 +578,8 @@ whatever a profile switch has set, so an older automation for the same workout s
 target above 99 mg/dL keeps the ratio off while it runs, as for steps (the pools fill all the same).
 
 The graph menu on the home screen has a "Physical activity" graph (AutoISF, on the phone that loops;
-named apart from the insulin's "Activity"). Its thick line is the ratio the loop put on the basal rate
-and iobTH, 1 when the monitor applied none (a temp target sets the ratio instead, or the monitor is
+named apart from the insulin's "Activity"). Its thick line is the ratio the loop put on the basal rate,
+1 when the monitor applied none (a temp target sets the ratio instead, or the monitor is
 off), above 1 for inactivity. It comes from the loop's own record of that multiplier
 (`ActivityMultiplierHistory`, two days), so it reaches back before an update. Beside it are the
 curve's effort part (orange) and recovery part (purple) before the floor, and the graph's label names

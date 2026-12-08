@@ -522,7 +522,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         var iobTH_reduction_ratio = 1.0
         var use_iobTH = false
         if (iobThresholdPercent != 100) {
-            iobTH_reduction_ratio = profile_percentage / 100.0 * sensitivityRatio
+            val monitorApplies = !exerciseModeActive && !resistanceModeActive && (stepActivityDetected || stepInactivityDetected)
+            iobTH_reduction_ratio = profile_percentage / 100.0 * iobThRatio(sensitivityRatio, monitorApplies)
             use_iobTH = true
         }
         // the effective iobTH, U: the SMB block (loop_smb) and the SMB cap (determine_basal) both use this one figure
@@ -680,6 +681,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     fun convert_bg_to_units(value: Double, profile: OapsProfileAutoIsf): Double =
         if (profile.out_units == "mmol/L") value * Constants.MGDL_TO_MMOLL else value
 
+    /**
+     * The ratio iobTH takes: the one the ISF takes. While the activity monitor sets the ratio ([monitorApplies]) that is
+     * its ratio for the ISF, for activity the activity curve's recovery part only: the effort part is glucose the muscle
+     * takes up without insulin, which the cut basal rate already allows for, and it makes no unit of insulin work better.
+     * Otherwise [sensitivityRatio], a temp target's.
+     */
+    internal fun iobThRatio(sensitivityRatio: Double, monitorApplies: Boolean): Double =
+        if (monitorApplies) preferences.get(DoubleKey.ActivityMonitorIsfRatio) else sensitivityRatio
+
     fun activityMonitor(isTempTarget: Boolean, bg: Double, target_bg: Double, now: Int): Double
     {
         // Android starts the phone's step counter only for an app that has the Physical activity permission already:
@@ -768,7 +778,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             consoleLog.add("Activity monitor disabled: tempTarget above 99$curveLog")
         } else if ( curveRatio < 1.0 ) {
             // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately. The
-            // basal rate and iobTH take the whole ratio, the ISF only its recovery part (ActivityCurve).
+            // basal rate takes the whole ratio, the ISF and iobTH only its recovery part (ActivityCurve).
             activityRatio = curveRatio
             activityIsfRatio = curveIsfRatio
             consoleLog.add("Activity monitor detected activity, sensitivity ratio: $activityRatio, for the ISF $activityIsfRatio$curveLog")

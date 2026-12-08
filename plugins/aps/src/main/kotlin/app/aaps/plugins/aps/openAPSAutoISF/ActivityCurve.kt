@@ -37,10 +37,11 @@ import kotlin.math.round
  *
  * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The graph and the settings
  * call its two parts effort (the numerator, from the fast and carry-over pools: [effortPart]) and recovery (the
- * denominator, from the late pool: [recoveryPart]). The loop puts the ratio on the basal rate and on iobTH. The ISF takes
+ * denominator, from the late pool: [recoveryPart]). The loop puts the ratio on the basal rate. The ISF and iobTH take
  * the recovery part only ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within an
- * hour or two, while the insulin on board acts for hours, so dividing the ISF by it would tell the loop that all that
- * insulin works up to twice as well.
+ * hour or two, which the cut basal rate already allows for. It makes no unit of insulin work better: while the insulin
+ * on board acts for hours, dividing the ISF by it would tell the loop that all that insulin works up to twice as well,
+ * and cutting iobTH by it would count the same glucose a second time.
  */
 internal object ActivityCurve {
 
@@ -151,11 +152,11 @@ internal object ActivityCurve {
     /** The recovery part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
     fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
 
-    /** The sensitivity ratio for the basal rate and iobTH, see the class description. */
+    /** The sensitivity ratio for the basal rate, see the class description. */
     fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double): Double =
         limited(effortPart(state, fastWeight) / (1.0 + lateWeight * state.late), floor)
 
-    /** The sensitivity ratio for the ISF: the recovery part only, see the class description. */
+    /** The sensitivity ratio for the ISF and iobTH: the recovery part only, see the class description. */
     fun isfRatio(state: State, lateWeight: Double, floor: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), floor)
 
     /** [value] rounded to 0.01, at most 1 and not below [floor]. */
