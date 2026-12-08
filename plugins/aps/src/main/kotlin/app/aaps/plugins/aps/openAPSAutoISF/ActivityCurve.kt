@@ -30,12 +30,14 @@ import kotlin.math.round
  * the step counter cannot see a gym session, a ride or a swim. Steps during it count only where they make a minute more
  * intense, so walking between machines adds nothing on top. The longer it runs, the more the pools fill.
  *
- * The ratio is Breton's glucose equation held flat: the fast uptake takes out part of the insulin need and the raised
- * sensitivity divides what is left,
+ * The ratio is Breton's glucose equation held flat: the muscle's insulin-free uptake takes out part of the insulin need
+ * and the raised sensitivity divides what is left,
  *
- *     ratio = max(floor, (1 - FAST_STRENGTH * fastWeight * (fast + carry)) / (1 + lateWeight * late)),
+ *     ratio = max(floor, (1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) / (basal * ISF)) / (1 + lateWeight * late)),
  *
- * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The graph and the settings
+ * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The uptake depends on the
+ * effort alone, in glucose; the profile's basal rate times its ISF, what the basal rate clears per hour, only turns it
+ * into the share of the basal rate whose insulin it replaces, so the same walk takes the same insulin off at any hour. The graph and the settings
  * call its two parts effort (the numerator, from the fast and carry-over pools: [effortPart]) and recovery (the
  * denominator, from the late pool: [recoveryPart]). The loop puts the ratio on the basal rate. The ISF and iobTH take
  * the recovery part only ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within an
@@ -60,8 +62,13 @@ internal object ActivityCurve {
     /** Time constant the late pool fades with, minutes. */
     const val LATE_MINUTES = 600.0
 
-    /** Share of the profile's insulin need that the fast and carry-over pools take out per unit, at fast weight 1. */
-    const val FAST_STRENGTH = 2.5
+    /**
+     * Glucose the working muscle takes up without insulin, mg/dL per hour per unit of the fast and carry-over pools, at
+     * fast weight 1. From a meta-analysis of 10 structured-exercise studies in type 1 diabetes (García-García 2015):
+     * glucose fell 4.4 mmol/L (80 mg/dL) per hour during exercise against rest, on exercise of about 45 minutes at a
+     * moderate intensity (1 to 1.2 here), over which the two pools average 1.2 to 1.5.
+     */
+    const val UPTAKE_MGDL_PER_HOUR = 60.0
 
     /** The pools take the average of this many minutes' intensities: the minute's own and those of the minutes before. */
     const val SMOOTHING_MINUTES = 5
@@ -146,15 +153,25 @@ internal object ActivityCurve {
         return target to rest(pools, target - at)
     }
 
-    /** The effort part of the ratio, 1 - FAST_STRENGTH * fastWeight * (fast + carry), not below 0: what is left of the need. */
-    fun effortPart(state: State, fastWeight: Double): Double = max(0.0, 1.0 - FAST_STRENGTH * fastWeight * (state.fast + state.carry))
+    /**
+     * The effort part of the ratio: the share of the basal rate left once the insulin the working muscle's uptake replaces
+     * is taken off it, 1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) / [basalGlucose], not below 0.
+     * [basalGlucose] is what the basal rate clears, mg/dL per hour: the profile's basal rate (U/h) times its ISF (mg/dL/U).
+     * The same uptake is a larger share of a lower basal rate; with no basal rate left to take it off, nothing is left.
+     */
+    fun effortPart(state: State, fastWeight: Double, basalGlucose: Double): Double {
+        val uptake = fastWeight * UPTAKE_MGDL_PER_HOUR * (state.fast + state.carry)
+        if (!(uptake > 0.0)) return 1.0
+        if (!(basalGlucose > 0.0)) return 0.0
+        return max(0.0, 1.0 - uptake / basalGlucose)
+    }
 
     /** The recovery part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
     fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
 
-    /** The sensitivity ratio for the basal rate, see the class description. */
-    fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double): Double =
-        limited(effortPart(state, fastWeight) / (1.0 + lateWeight * state.late), floor)
+    /** The sensitivity ratio for the basal rate, see the class description; [basalGlucose] as for [effortPart]. */
+    fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double, basalGlucose: Double): Double =
+        limited(effortPart(state, fastWeight, basalGlucose) / (1.0 + lateWeight * state.late), floor)
 
     /** The sensitivity ratio for the ISF and iobTH: the recovery part only, see the class description. */
     fun isfRatio(state: State, lateWeight: Double, floor: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), floor)

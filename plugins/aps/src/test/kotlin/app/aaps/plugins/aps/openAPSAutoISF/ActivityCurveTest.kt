@@ -25,7 +25,10 @@ class ActivityCurveTest {
         return out
     }
 
-    private fun ratio(state: State) = ActivityCurve.ratio(state, 1.0, 1.0, 0.5)
+    /** What the tests' basal rate clears, mg/dL per hour: the muscle's uptake per unit of the pools is 2.5 times that. */
+    private val basalGlucose = ActivityCurve.UPTAKE_MGDL_PER_HOUR / 2.5
+
+    private fun ratio(state: State) = ActivityCurve.ratio(state, 1.0, 1.0, 0.5, basalGlucose)
     private fun minutes(steps: Int, n: Int) = List(n) { steps }
 
     @Test
@@ -137,19 +140,35 @@ class ActivityCurveTest {
     @Test
     fun weightsAndFloorShapeTheRatio() {
         val fastOnly = State(fast = 0.15, carry = 0.05)
-        assertThat(ActivityCurve.ratio(fastOnly, 1.0, 1.0, 0.2)).isWithin(1e-12).of(0.5)
-        assertThat(ActivityCurve.ratio(fastOnly, 0.5, 1.0, 0.2)).isWithin(1e-12).of(0.75)
-        assertThat(ActivityCurve.ratio(fastOnly, 0.0, 1.0, 0.2)).isEqualTo(1.0)
-        assertThat(ActivityCurve.ratio(fastOnly, 2.0, 1.0, 0.2)).isEqualTo(0.2)  // the need cannot go below none
+        assertThat(ActivityCurve.ratio(fastOnly, 1.0, 1.0, 0.2, basalGlucose)).isWithin(1e-12).of(0.5)
+        assertThat(ActivityCurve.ratio(fastOnly, 0.5, 1.0, 0.2, basalGlucose)).isWithin(1e-12).of(0.75)
+        assertThat(ActivityCurve.ratio(fastOnly, 0.0, 1.0, 0.2, basalGlucose)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(fastOnly, 2.0, 1.0, 0.2, basalGlucose)).isEqualTo(0.2)  // the need cannot go below none
         val lateOnly = State(late = 0.25)
-        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 1.0, 0.5)).isWithin(1e-12).of(0.8)
-        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 2.0, 0.5)).isWithin(1e-12).of(0.67)
-        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 0.0, 0.5)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 1.0, 0.5, basalGlucose)).isWithin(1e-12).of(0.8)
+        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 2.0, 0.5, basalGlucose)).isWithin(1e-12).of(0.67)
+        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 0.0, 0.5, basalGlucose)).isEqualTo(1.0)
         // the floor holds, and a floor of 1 turns the curve off
-        assertThat(ActivityCurve.ratio(State(fast = 1.0), 1.0, 1.0, 0.6)).isEqualTo(0.6)
-        assertThat(ActivityCurve.ratio(State(fast = 1.0, late = 0.5), 1.0, 1.0, 1.0)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(State(fast = 1.0), 1.0, 1.0, 0.6, basalGlucose)).isEqualTo(0.6)
+        assertThat(ActivityCurve.ratio(State(fast = 1.0, late = 0.5), 1.0, 1.0, 1.0, basalGlucose)).isEqualTo(1.0)
         // the last traces of the late pool count as no activity
-        assertThat(ActivityCurve.ratio(State(late = 0.004), 1.0, 1.0, 0.5)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(State(late = 0.004), 1.0, 1.0, 0.5, basalGlucose)).isEqualTo(1.0)
+    }
+
+    @Test
+    fun theMusclesUptakeTakesTheSameInsulinOffAtAnyBasalRate() {
+        val walking = State(fast = 0.1, carry = 0.1)   // 12 mg/dL an hour of uptake
+        // a basal rate that clears 24 mg/dL an hour gives up half, one that clears 48 a quarter: 0.5 U/h either way at an
+        // ISF of 24, from a basal rate of 1 U/h or of 2 U/h
+        assertThat(ActivityCurve.effortPart(walking, 1.0, 24.0)).isWithin(1e-12).of(0.5)
+        assertThat(ActivityCurve.effortPart(walking, 1.0, 48.0)).isWithin(1e-12).of(0.75)
+        assertThat((1.0 - ActivityCurve.effortPart(walking, 1.0, 24.0)) * 1.0).isWithin(1e-12).of((1.0 - ActivityCurve.effortPart(walking, 1.0, 48.0)) * 2.0)
+        // more than the basal rate clears takes all of it, and so does any uptake with no basal rate at all
+        assertThat(ActivityCurve.effortPart(walking, 1.0, 10.0)).isEqualTo(0.0)
+        assertThat(ActivityCurve.effortPart(walking, 1.0, 0.0)).isEqualTo(0.0)
+        // no uptake leaves the basal rate whole, whatever it is
+        assertThat(ActivityCurve.effortPart(State(late = 0.5), 1.0, 0.0)).isEqualTo(1.0)
+        assertThat(ActivityCurve.effortPart(walking, 0.0, 24.0)).isEqualTo(1.0)
     }
 
     @Test
@@ -198,8 +217,8 @@ class ActivityCurveTest {
         // meeting as the effort part fades
         val s = run(minutes(110, 30) + minutes(0, 480))
         assertThat(listOf(29, 59, 149, 509).map { ActivityCurve.isfRatio(s[it], 1.0, 0.5) }).containsExactly(0.86, 0.86, 0.87, 0.93).inOrder()
-        assertThat(ActivityCurve.effortPart(s[29], 1.0)).isEqualTo(0.0)
-        assertThat(ActivityCurve.effortPart(s[509], 1.0)).isWithin(0.001).of(1.0)
+        assertThat(ActivityCurve.effortPart(s[29], 1.0, basalGlucose)).isEqualTo(0.0)
+        assertThat(ActivityCurve.effortPart(s[509], 1.0, basalGlucose)).isWithin(0.001).of(1.0)
         for (i in s.indices) assertThat(ratio(s[i])).isAtMost(ActivityCurve.isfRatio(s[i], 1.0, 0.5))
     }
 

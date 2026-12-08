@@ -504,28 +504,39 @@ add up (in the code they are called fast, carry and late):
 The ratio is Breton's glucose equation held flat: the muscle's own uptake takes out part of the insulin
 need, and the raised sensitivity divides what is left,
 
-    ratio = max(floor, (1 - 2.5 x effort weight x (effort + carry-over)) / (1 + recovery weight x recovery))
+    ratio = max(floor, (1 - effort weight x 60 mg/dL/h x (effort + carry-over) / (basal x ISF)) / (1 + recovery weight x recovery))
 
-rounded to 0.01. Its two parts are the effort part, 1 - 2.5 x effort weight x (effort + carry-over), the
-share of the need the working muscle leaves, and the recovery part, 1 / (1 + recovery weight x
-recovery). The loop puts the ratio on the basal rate. The ISF and iobTH take the recovery part only,
+rounded to 0.01. Its two parts are the effort part, 1 - effort weight x 60 mg/dL/h x (effort +
+carry-over) / (basal x ISF), the share of the basal rate the working muscle leaves, and the recovery
+part, 1 / (1 + recovery weight x recovery). The muscle's uptake is set by the effort alone, 60 mg/dL per
+hour per unit of the two pools; the profile's basal rate times its ISF at that hour, what the basal
+rate clears per hour, only turns that glucose into the share of the basal rate whose insulin it
+replaces. So the same walk takes the same insulin off at any hour, where a fixed share of the basal
+rate made it larger in hours with a higher basal rate. AutoISF's own changes to the ISF are left out,
+and the profile percentage changes nothing, since it moves the basal rate and the ISF in opposite
+directions. The loop puts the ratio on the basal rate. The ISF and iobTH take the recovery part only,
 max(floor, 1 / (1 + recovery weight x recovery)), also rounded to 0.01: the effort part is glucose the
 working muscle takes up without insulin, gone within an hour or two, which the cut basal rate already
 allows for. It makes no unit of insulin work better: the insulin on board acts for hours, so dividing
 the ISF by it would tell the loop that all of that insulin works up to twice as well, and the loop
 would hold back insulin it needs once the walk ends; cutting iobTH by it (as before, halving iobTH at
 the floor during exercise) counted the same glucose a second time. The drop during a walk still
-reaches the loop through the CGM readings. The strength 2.5 and the 90-minute dose constant are
-estimates: with them a brisk walk takes out at least half the insulin need, like the 50% and 80% basal
-cuts for aerobic exercise that [Zaharieva 2019](https://pubmed.ncbi.nlm.nih.gov/30796112) tested, and 45 minutes of running leaves
-about 20% less insulin for the night after, as the
+reaches the loop through the CGM readings. The 60 mg/dL per hour come from a meta-analysis of ten
+structured-exercise studies in type 1 diabetes
+([García-García 2015](https://research.monash.edu/en/publications/quantifying-the-acute-changes-in-glucose-with-exercise-in-type-1-)):
+glucose fell 4.4 mmol/L (80 mg/dL) per hour during exercise against rest, on exercise of about 45
+minutes at a moderate intensity (1 to 1.2 here), over which the two pools average 1.2 to 1.5. They
+replace a share of the basal rate set from a handful of activity episodes (2.5 times what the basal
+rate clears, per unit of the pools). The 90-minute dose constant is an estimate: with it 45 minutes of
+running leaves about 20% less insulin for the night after, as the
 [exercise consensus](https://doi.org/10.1016/S2213-8587(17)30014-1) advises at bedtime after prolonged
 exercise (in [Campbell 2015](https://drc.bmj.com/content/3/1/e000085.full), with a 20% basal cut, no
-one went low that night). With the defaults a 30-minute brisk walk
-(110 steps/min) holds the floor while it lasts and gives 0.70 an hour after, 0.84 after two and 0.93
-after eight, while the ISF's ratio is 0.86 at its end, 0.87 two hours after and 0.93 after eight; a
-45-minute run holds the floor for the hour after it (the ISF's ratio 0.66) and gives about 0.80 over
-the night after, the ISF's ratio too.
+one went low that night). With the defaults and a basal rate that clears 35 mg/dL an hour (for
+example 0.8 U/h at an ISF of 44), a 30-minute brisk walk (110 steps/min) holds the floor while it
+lasts and gives 0.75 an hour after, 0.85 after two and 0.93 after eight, while the ISF's ratio is 0.86
+at its end, 0.87 two hours after and 0.93 after eight; a 45-minute run holds the floor for about 80
+minutes after it (the ISF's ratio 0.67 an hour after) and gives about 0.80 over the night after, the
+ISF's ratio too.
 
 Three settings replace the old activity scale factor: the lowest ratio (default 0.5, 0.2-1.0, where
 1.0 turns the curve off; the smaller of Zaharieva's two cuts, which were set 90 minutes ahead, while

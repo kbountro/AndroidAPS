@@ -13,6 +13,7 @@ import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profiling.Profiler
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.BooleanKey
@@ -29,6 +30,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -46,6 +48,14 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     @Mock lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     @Mock lateinit var activityCurveHistory: ActivityCurveHistory
     private lateinit var openAPSAutoISFPlugin: OpenAPSAutoISFPlugin
+
+    /** A profile whose basal rate clears 24 mg/dL an hour: 1 U/h at an ISF of 24 mg/dL/U. */
+    private fun stubProfileClearing24() {
+        val profile: Profile = mock()
+        whenever(profile.getBasal(any())).thenReturn(1.0)
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(24.0)
+        whenever(profileFunction.getProfile(any<Long>())).thenReturn(profile)
+    }
 
     @BeforeEach fun prepare() {
         openAPSAutoISFPlugin = OpenAPSAutoISFPlugin(
@@ -86,6 +96,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         // TODO without being able to provide tests data for phone_moved most tests are useless
         //`when`(PhoneMovementDetector.phoneMoved()).thenReturn(false)
         StepService.clear()
+        stubProfileClearing24()
         whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn("")
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn("")
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.5)
@@ -311,6 +322,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         }
         whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenReturn(counts)
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(emptyList())
+        stubProfileClearing24()
         openAPSAutoISFPlugin.backfillCurveParts(now, 1.0, 1.0)
         val captor = argumentCaptor<List<ActivityCurveHistory.Entry>>()
         verify(activityCurveHistory).addEarlier(captor.capture())

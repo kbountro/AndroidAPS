@@ -731,9 +731,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityEffortWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
         val activityRecoveryWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
         val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
-        val curveRatio = ActivityCurve.ratio(pools, activityEffortWeight, activityRecoveryWeight, activityFloor)
+        val basalGlucose = basalGlucoseAt(dateUtil.now())
+        val curveRatio = ActivityCurve.ratio(pools, activityEffortWeight, activityRecoveryWeight, activityFloor, basalGlucose)
         val curveIsfRatio = ActivityCurve.isfRatio(pools, activityRecoveryWeight, activityFloor)
-        curveEffortPart = ActivityCurve.effortPart(pools, activityEffortWeight)
+        curveEffortPart = ActivityCurve.effortPart(pools, activityEffortWeight, basalGlucose)
         curveRecoveryPart = ActivityCurve.recoveryPart(pools, activityRecoveryWeight)
         if (!curvePartsBackfilled) {
             curvePartsBackfilled = true
@@ -822,6 +823,17 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     }
 
     /**
+     * What the profile's basal rate clears at [time], mg/dL per hour: its basal rate (U/h) times its ISF (mg/dL/U), as the
+     * profile sets them for that time of day, with the profile percentage and without AutoISF's changes to the ISF. The
+     * working muscle's insulin-free uptake, which the effort alone sets, becomes a share of the basal rate through it
+     * (ActivityCurve.effortPart). 0 without a profile.
+     */
+    internal fun basalGlucoseAt(time: Long): Double {
+        val profile = profileFunction.getProfile(time) ?: return 0.0
+        return profile.getBasal(time) * profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time))
+    }
+
+    /**
      * Fills in the Physical activity graph's history of the curve's two parts (ActivityCurveHistory) for the two days before
      * the first loop run that recorded them, from the step counts in the database (the phone's or the watch's, whichever
      * was the step source then): each 5-minute count spread evenly over its minutes and run through the same curve with
@@ -853,7 +865,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             val advanced = ActivityCurve.advance(lastMinute, pools, time / 60_000L + 1, minutes)
             lastMinute = advanced.first
             pools = advanced.second
-            entries.add(ActivityCurveHistory.Entry(time, ActivityCurve.effortPart(pools, effortWeight), ActivityCurve.recoveryPart(pools, recoveryWeight)))
+            entries.add(ActivityCurveHistory.Entry(time, ActivityCurve.effortPart(pools, effortWeight, basalGlucoseAt(time)), ActivityCurve.recoveryPart(pools, recoveryWeight)))
             time += fiveMinutes
         }
         activityCurveHistory.addEarlier(entries)
