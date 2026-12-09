@@ -49,11 +49,15 @@ import kotlin.math.round
  * into the share of the basal rate whose insulin it replaces, so the same walk takes the same insulin off at any hour.
  * The settings and the loop's log call its two parts effort (the numerator, from the fast and carry-over pools:
  * [effortPart]) and recovery (the denominator, from the late pool: [recoveryPart]). The loop puts the basal ratio on the
- * basal rate. The ISF ratio, which iobTH takes too, is the recovery part only, max(floor, 1 / (1 + lateWeight * late)),
+ * basal rate. The ISF ratio, which iobTH takes too, is the recovery part only, max([ISF_RATIO_FLOOR], recovery part),
  * also rounded ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within an
  * hour or two, which the cut basal rate already allows for. It makes no unit of insulin work better: while the insulin
  * on board acts for hours, dividing the ISF by it would tell the loop that all that insulin works up to twice as well,
  * and cutting iobTH by it would count the same glucose a second time.
+ *
+ * The floor setting bounds the basal ratio alone: it limits the cut the curve makes ahead of what the CGM shows, which
+ * the effort part asks for on any brisk walk, and 1 leaves the basal rate alone. The ISF ratio has a fixed limit of its
+ * own, [ISF_RATIO_FLOOR], so that the floor set for the basal rate neither cuts off the recovery nor lets it go further.
  */
 internal object ActivityCurve {
 
@@ -97,6 +101,13 @@ internal object ActivityCurve {
 
     /** Time constant of the adrenaline share, rising and fading, minutes. */
     const val ADRENALINE_MINUTES = 5.0
+
+    /**
+     * The lowest ISF ratio, whatever the floor setting: insulin counts as at most twice as effective. The late pool's
+     * saturation keeps the recovery part above 1 / (1 + 0.93 lateWeight), 0.52 at recovery weight 1 even after the most
+     * intense effort without end, so it only holds with a higher recovery weight.
+     */
+    const val ISF_RATIO_FLOOR = 0.5
 
     /** The pools, and [adrenaline]: the share of the uptake (fast + carry) the liver makes up for, 0 to 1. */
     data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0, val adrenaline: Double = 0.0)
@@ -212,12 +223,12 @@ internal object ActivityCurve {
     /** The recovery part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
     fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
 
-    /** The basal ratio, see the class description; [basalGlucose] as for [effortPart]. */
+    /** The basal ratio, not below [floor], the floor setting; see the class description. [basalGlucose] as for [effortPart]. */
     fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double, basalGlucose: Double): Double =
         limited(effortPart(state, fastWeight, basalGlucose) / (1.0 + lateWeight * state.late), floor)
 
-    /** The ISF ratio, which iobTH takes too: the recovery part only, see the class description. */
-    fun isfRatio(state: State, lateWeight: Double, floor: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), floor)
+    /** The ISF ratio, which iobTH takes too: the recovery part only, not below [ISF_RATIO_FLOOR]; see the class description. */
+    fun isfRatio(state: State, lateWeight: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), ISF_RATIO_FLOOR)
 
     /** [value] rounded to 0.01, at most 1 and not below [floor]. */
     private fun limited(value: Double, floor: Double): Double = max(floor, round(min(1.0, value) * 100.0) / 100.0)

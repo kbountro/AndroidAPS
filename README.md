@@ -501,10 +501,10 @@ add up (in the code they are called fast, carry and late):
   constant (Breton 2008; [Dalla Man 2009](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769836)). The
   saturation makes each further session add less, as the muscle's glycogen to replace runs out.
 
-The ratio is Breton's glucose equation held flat: the muscle's own uptake takes out part of the insulin
-need, and the raised sensitivity divides what is left,
+The basal ratio is Breton's glucose equation held flat: the muscle's own uptake takes out part of the
+insulin need, and the raised sensitivity divides what is left,
 
-    ratio = max(floor, (1 - effort weight x 60 mg/dL/h x (effort + carry-over) / (basal x ISF)) / (1 + recovery weight x recovery))
+    basal ratio = max(floor, (1 - effort weight x 60 mg/dL/h x (effort + carry-over) / (basal x ISF)) / (1 + recovery weight x recovery))
 
 rounded to 0.01. Its two parts are the effort part, 1 - effort weight x 60 mg/dL/h x (effort +
 carry-over) / (basal x ISF), the share of the basal rate the working muscle leaves, and the recovery
@@ -514,14 +514,17 @@ rate clears per hour, only turns that glucose into the share of the basal rate w
 replaces. So the same walk takes the same insulin off at any hour, where a fixed share of the basal
 rate made it larger in hours with a higher basal rate. AutoISF's own changes to the ISF are left out,
 and the profile percentage changes nothing, since it moves the basal rate and the ISF in opposite
-directions. The loop puts the ratio on the basal rate. The ISF and iobTH take the recovery part only,
-max(floor, 1 / (1 + recovery weight x recovery)), also rounded to 0.01: the effort part is glucose the
+directions. The loop puts the basal ratio on the basal rate. The ISF and iobTH take the recovery part only,
+max(0.5, 1 / (1 + recovery weight x recovery)), also rounded to 0.01: the effort part is glucose the
 working muscle takes up without insulin, gone within an hour or two, which the cut basal rate already
 allows for. It makes no unit of insulin work better: the insulin on board acts for hours, so dividing
 the ISF by it would tell the loop that all of that insulin works up to twice as well, and the loop
 would hold back insulin it needs once the walk ends; cutting iobTH by it (as before, halving iobTH at
 the floor during exercise) counted the same glucose a second time. The drop during a walk still
-reaches the loop through the CGM readings. The 60 mg/dL per hour come from a meta-analysis of ten
+reaches the loop through the CGM readings. For the same reason determine_basal's assumed time for the
+carbs not seen absorbing yet, 3 hours divided by the ratio, now takes the ISF ratio: it took the basal
+ratio, which stretched it to 6 hours at the floor, as if the muscle's own uptake made a meal absorb
+more slowly. The 60 mg/dL per hour come from a meta-analysis of ten
 structured-exercise studies in type 1 diabetes
 ([García-García 2015](https://research.monash.edu/en/publications/quantifying-the-acute-changes-in-glucose-with-exercise-in-type-1-)):
 glucose fell 4.4 mmol/L (80 mg/dL) per hour during exercise against rest, on exercise of about 45
@@ -538,11 +541,19 @@ at its end, 0.87 two hours after and 0.93 after eight; a 45-minute run holds the
 minutes after it (the ISF's ratio 0.67 an hour after) and gives about 0.80 over the night after, the
 ISF's ratio too.
 
-Three settings replace the old activity scale factor: the lowest ratio (default 0.5, 0.2-1.0, where
-1.0 turns the curve off; the smaller of Zaharieva's two cuts, which were set 90 minutes ahead, while
-the curve can only follow the steps), and the weights of the effort part and of the recovery part
-(default 1.0, 0-2, where 0 turns that part off; their keys keep the parts' first names,
-`activity_fast_weight` and `activity_late_weight`, so the values set stay).
+Three settings replace the old activity scale factor: the lowest basal ratio (default 0.5, 0.2-1.0,
+where 1.0 leaves the basal rate alone; the smaller of Zaharieva's two cuts, which were set 90 minutes
+ahead, while the curve can only follow the steps), and the weights of the effort part and of the
+recovery part (default 1.0, 0-2, where 0 turns that part off; their keys keep the parts' first names,
+`activity_fast_weight` and `activity_late_weight`, so the values set stay). The floor bounds the basal
+ratio alone: the effort part asks for the whole basal rate on any brisk walk, and the floor limits the
+cut the curve makes ahead of what the CGM shows, while the loop can still go lower on the readings. The
+ISF ratio has a fixed limit of its own, 0.5, so that insulin counts as at most twice as effective:
+shared, the floor cut off the recovery when raised (at 0.7, the ISF held at 0.7 for hours after a long
+workout instead of following the recovery from about 0.6) and let it go further when lowered (at 0.3,
+with the recovery weight at 2, the ISF ratio reached 0.4 after a hard 90-minute workout). The late
+pool's saturation keeps the recovery part above 1 / (1 + 0.93 x recovery weight), 0.52 at weight 1
+even after a day at the top intensity, so the limit only holds with a higher recovery weight.
 The time constants and the 40 steps/min threshold are fixed.
 
 The steps are the phone's own step counter (StepService), or, with "Steps from smartphone sensor"

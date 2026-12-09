@@ -30,6 +30,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -134,6 +135,13 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)       // the ISF: the recovery part only
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
+        // the floor bounds the basal ratio alone: at 1 it leaves the basal rate alone, while the ISF ratio still follows
+        // the recovery
+        whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(1.0)
+        clearInvocations(preferences)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.0)
+        verify(preferences).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)
+        whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead
         // A workout marked by hand 20 minutes ago, with no steps at all: the curve applies all the same
         StepService.clear()
@@ -343,7 +351,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
                 else                                   -> 1.0
             }
         }
-        openAPSAutoISFPlugin.backfillIsfRatios(now, 1.0, 0.5)
+        openAPSAutoISFPlugin.backfillIsfRatios(now, 1.0)
         val captor = argumentCaptor<List<ActivityCurveHistory.Entry>>()
         verify(activityCurveHistory).addEarlier(captor.capture())
         val entries = captor.firstValue
@@ -365,7 +373,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     fun noPastIsfRatiosAreWorkedOutWhileTheLoopsOwnCoverTheTwoDays() {
         val now = 1_700_000_100_000L
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(listOf(ActivityCurveHistory.Entry(now - ActivityCurveHistory.KEEP_MS - 300_000L, 1.0)))
-        openAPSAutoISFPlugin.backfillIsfRatios(now, 1.0, 0.5)
+        openAPSAutoISFPlugin.backfillIsfRatios(now, 1.0)
         verify(activityCurveHistory, never()).addEarlier(any())
     }
 

@@ -466,8 +466,10 @@ class DetermineBasalAutoISF @Inject constructor(
             ci = maxCI
         }
         var remainingCATimeMin = 3.0 // h; duration of expected not-yet-observed carb absorption
-        // adjust remainingCATime (instead of CR) for autosens if sensitivityRatio defined
-        remainingCATimeMin = remainingCATimeMin / sensitivityRatio
+        // adjust remainingCATime (instead of CR) for autosens, a temp target or the activity monitor, by the ratio the ISF
+        // takes: the activity monitor's ISF ratio, not its basal ratio, since the working muscle's own uptake does not make
+        // a meal absorb more slowly
+        remainingCATimeMin = remainingCATimeMin / isfRatio
         // 20 g/h means that anything <= 60g will get a remainingCATimeMin, 80g will get 4h, and 120g 6h
         // when actual absorption ramps up it will take over from remainingCATime
         val assumedCarbAbsorptionRate = 20 // g/h; maximum rate to assume carbs will absorb if no CI observed
