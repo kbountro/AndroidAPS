@@ -30,10 +30,19 @@ import kotlin.math.round
  * the step counter cannot see a gym session, a ride or a swim. Steps during it count only where they make a minute more
  * intense, so walking between machines adds nothing on top. The longer it runs, the more the pools fill.
  *
- * The ratio is Breton's glucose equation held flat: the muscle's insulin-free uptake takes out part of the insulin need
- * and the raised sensitivity divides what is left,
+ * A workout marked harder than [ADRENALINE_FROM] also raises the adrenaline that has the liver put out glucose for the
+ * working muscle: at a basal insulin level, the glucose needed to keep glucose level during exercise rises with the
+ * intensity up to a moderate one, then falls, to none at 80% of the aerobic capacity (Shetty 2016). [State.adrenaline]
+ * is the share of the muscle's uptake the liver makes up for: none at [ADRENALINE_FROM], all of it from [ADRENALINE_FULL]
+ * on. It follows the workout's own intensity within [ADRENALINE_MINUTES] minutes and fades as fast once the workout ends,
+ * while the carry-over pool's uptake goes on: the effort part cuts the basal rate after a hard session rather than during
+ * it. Steps never raise it: a runner's cadence hardly differs between an easy jog, which lowers glucose, and a hard run.
  *
- *     ratio = max(floor, (1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) / (basal * ISF)) / (1 + lateWeight * late)),
+ * The ratio is Breton's glucose equation held flat: the muscle's insulin-free uptake, less what the liver makes up for,
+ * takes out part of the insulin need and the raised sensitivity divides what is left,
+ *
+ *     ratio = max(floor, (1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline) / (basal * ISF))
+ *                        / (1 + lateWeight * late)),
  *
  * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The uptake depends on the
  * effort alone, in glucose; the profile's basal rate times its ISF, what the basal rate clears per hour, only turns it
@@ -76,7 +85,20 @@ internal object ActivityCurve {
     /** The highest intensity a minute counts: running at 180 steps/min, or a workout marked at its top. */
     const val MAX_INTENSITY = 2.0
 
-    data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0)
+    /** Up to this intensity of a workout marked by hand (about 7 METs, hard) the liver makes up for none of the uptake. */
+    const val ADRENALINE_FROM = 1.2
+
+    /**
+     * From this intensity of a workout marked by hand on (about 9 METs, around 80% of a moderately fit adult's aerobic
+     * capacity) the liver makes up for all of the uptake.
+     */
+    const val ADRENALINE_FULL = 1.6
+
+    /** Time constant of the adrenaline share, rising and fading, minutes. */
+    const val ADRENALINE_MINUTES = 5.0
+
+    /** The pools, and [adrenaline]: the share of the uptake (fast + carry) the liver makes up for, 0 to 1. */
+    data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0, val adrenaline: Double = 0.0)
 
     /**
      * Intensity of a minute: metabolic rate above rest in units of the vigorous threshold, (METs - 1) / 5, from its
@@ -90,22 +112,38 @@ internal object ActivityCurve {
         else                                            -> min(MAX_INTENSITY, 1.0 + 0.02 * (stepsPerMinute - 130.0))
     }
 
-    /** The pools after one minute at intensity [u], exact for an even effort over the minute. */
-    fun step(state: State, u: Double): State {
+    /**
+     * The share of the uptake the liver makes up for during a workout marked at [workoutIntensity]: 0 up to
+     * [ADRENALINE_FROM], rising evenly to 1 at [ADRENALINE_FULL].
+     */
+    fun adrenalineShare(workoutIntensity: Double): Double {
+        val share = (min(MAX_INTENSITY, workoutIntensity) - ADRENALINE_FROM) / (ADRENALINE_FULL - ADRENALINE_FROM)
+        return if (share > 0.0) min(1.0, share) else 0.0
+    }
+
+    /**
+     * The pools after one minute at intensity [u], exact for an even effort over the minute, with the adrenaline share
+     * moving toward [adrenalineTarget] ([adrenalineShare] in a workout marked by hand, else 0).
+     */
+    fun step(state: State, u: Double, adrenalineTarget: Double = 0.0): State {
         val fast = u + (state.fast - u) * exp(-1.0 / FAST_MINUTES)
         val carry = u + (state.carry - u) * exp(-1.0 / CARRY_MINUTES)
         // dLate/dt = u (1 - late) / LATE_DOSE_MINUTES - late / LATE_MINUTES
         val k = u / LATE_DOSE_MINUTES + 1.0 / LATE_MINUTES
         val lateTarget = u / LATE_DOSE_MINUTES / k
         val late = lateTarget + (state.late - lateTarget) * exp(-k)
-        return State(fast, carry, late)
+        val adrenaline = adrenalineTarget + (state.adrenaline - adrenalineTarget) * exp(-1.0 / ADRENALINE_MINUTES)
+        return State(fast, carry, late, adrenaline)
     }
 
     /** The pools after [minutes] minutes that count nothing. */
     fun rest(state: State, minutes: Long): State {
         if (minutes <= 0) return state
         val m = minutes.toDouble()
-        return State(state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), state.late * exp(-m / LATE_MINUTES))
+        return State(
+            state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), state.late * exp(-m / LATE_MINUTES),
+            state.adrenaline * exp(-m / ADRENALINE_MINUTES)
+        )
     }
 
     /**
@@ -120,7 +158,8 @@ internal object ActivityCurve {
      * [neededAfter] on. Minutes that are missing (no steps, or from before the app was running) count as no steps, except
      * the minutes of a workout marked by hand, [workout], which count at [workoutIntensity] at least. Each minute moves
      * the pools at the average intensity of its [SMOOTHING_MINUTES] minutes; minutes already counted are not counted
-     * again, but still take part in the averages after them. Returns the new last minute and pools.
+     * again, but still take part in the averages after them. The adrenaline share moves toward [adrenalineShare] of
+     * [workoutIntensity] in the workout's minutes and toward 0 in all others. Returns the new last minute and pools.
      */
     fun advance(
         lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>,
@@ -142,12 +181,14 @@ internal object ActivityCurve {
         val moving = sortedSetOf<Long>()
         for (minute in own.keys)
             for (k in 0 until SMOOTHING_MINUTES) if (minute + k in (lastMinute + 1)..target) moving.add(minute + k)
+        val workoutAdrenaline = adrenalineShare(workoutIntensity)
         var at = lastMinute
         var pools = state
         for (minute in moving) {
             var sum = 0.0
             for (k in 0 until SMOOTHING_MINUTES) sum += own[minute - k] ?: 0.0
-            pools = step(rest(pools, minute - at - 1), sum / SMOOTHING_MINUTES) // the minutes in between count nothing
+            val adrenalineTarget = if (minute in workout) workoutAdrenaline else 0.0
+            pools = step(rest(pools, minute - at - 1), sum / SMOOTHING_MINUTES, adrenalineTarget) // the minutes in between count nothing
             at = minute
         }
         return target to rest(pools, target - at)
@@ -155,12 +196,13 @@ internal object ActivityCurve {
 
     /**
      * The effort part of the ratio: the share of the basal rate left once the insulin the working muscle's uptake replaces
-     * is taken off it, 1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) / [basalGlucose], not below 0.
-     * [basalGlucose] is what the basal rate clears, mg/dL per hour: the profile's basal rate (U/h) times its ISF (mg/dL/U).
-     * The same uptake is a larger share of a lower basal rate; with no basal rate left to take it off, nothing is left.
+     * is taken off it, 1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline) / [basalGlucose], not
+     * below 0: the uptake less the share of it the liver makes up for in a hard workout. [basalGlucose] is what the basal
+     * rate clears, mg/dL per hour: the profile's basal rate (U/h) times its ISF (mg/dL/U). The same uptake is a larger
+     * share of a lower basal rate; with no basal rate left to take it off, nothing is left.
      */
     fun effortPart(state: State, fastWeight: Double, basalGlucose: Double): Double {
-        val uptake = fastWeight * UPTAKE_MGDL_PER_HOUR * (state.fast + state.carry)
+        val uptake = fastWeight * UPTAKE_MGDL_PER_HOUR * (state.fast + state.carry) * (1.0 - state.adrenaline)
         if (!(uptake > 0.0)) return 1.0
         if (!(basalGlucose > 0.0)) return 0.0
         return max(0.0, 1.0 - uptake / basalGlucose)
@@ -180,15 +222,20 @@ internal object ActivityCurve {
     private fun limited(value: Double, floor: Double): Double = max(floor, round(min(1.0, value) * 100.0) / 100.0)
 
     /** The pools and the minute they were last updated through, as kept in the preferences. */
-    fun encode(lastMinute: Long, state: State): String = "$lastMinute,${state.fast},${state.carry},${state.late}"
+    fun encode(lastMinute: Long, state: State): String = "$lastMinute,${state.fast},${state.carry},${state.late},${state.adrenaline}"
 
-    /** [encode]'s string back, or null if it is empty or malformed. */
+    /**
+     * [encode]'s string back, or null if it is empty or malformed. A string from before the adrenaline share, without
+     * it, reads as no adrenaline.
+     */
     fun decode(stored: String): Pair<Long, State>? {
         val f = stored.split(',')
-        if (f.size != 4) return null
+        if (f.size != 4 && f.size != 5) return null
         val minute = f[0].toLongOrNull() ?: return null
         val values = f.drop(1).map { it.toDoubleOrNull() ?: return null }
         if (values.any { !(it >= 0.0) || it.isInfinite() }) return null
-        return minute to State(values[0], values[1], values[2])
+        val adrenaline = values.getOrElse(3) { 0.0 }
+        if (adrenaline > 1.0) return null
+        return minute to State(values[0], values[1], values[2], adrenaline)
     }
 }

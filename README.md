@@ -588,6 +588,24 @@ press on: pressed afterwards, it puts the workout later than it was. Its ratio a
 whatever a profile switch has set, so an older automation for the same workout should go, and a temp
 target above 99 mg/dL keeps the ratio off while it runs, as for steps (the pools fill all the same).
 
+A workout marked harder than 1.2 also counts the adrenaline of hard exercise, which has the liver put
+out glucose for the working muscle. Held at a basal insulin level, people with type 1 diabetes needed
+more glucose to keep their glucose level as exercise got harder, up to 50 to 65% of their aerobic
+capacity, and none at 80% ([Shetty 2016](https://pubmed.ncbi.nlm.nih.gov/26765581/)): there the liver
+made up for all of the muscle's uptake. So during a marked workout the uptake in the formula above,
+effort + carry-over, is multiplied by 1 - the adrenaline share: none at 1.2 (about 7 METs), half at 1.4
+and all of it from 1.6 on (about 9 METs, around 80% of a moderately fit adult's aerobic capacity). The
+share moves toward that within minutes (time constant 5 minutes) and fades as fast once the workout
+ends, while the carry-over pool's uptake goes on, so the effort part cuts the basal rate after a hard
+workout rather than during it. The recovery part fills at the workout's full intensity, as before, and
+still lowers the ratio during it. With the defaults and a basal rate that clears 35 mg/dL an hour, 90
+minutes marked at 1.0 hold the floor from their first minutes until about 75 minutes after they end;
+marked at 1.6, the ratio holds the floor for the first minutes only, is 0.73 after 20 minutes, follows
+the recovery part (the ISF's ratio) down to 0.57 at the end, then holds the floor for about 105 minutes
+after it. Steps never raise the adrenaline share: a runner's cadence hardly differs between an easy
+jog, which lowers glucose, and a hard run. While the liver makes up for some of the uptake, the loop's
+log says how much.
+
 The graph menu on the home screen has a "Physical activity" graph (AutoISF, on the phone that loops;
 named apart from the insulin's "Activity"). Its thick line is the ratio the loop put on the basal rate,
 1 when the monitor applied none (a temp target sets the ratio instead, or the monitor is

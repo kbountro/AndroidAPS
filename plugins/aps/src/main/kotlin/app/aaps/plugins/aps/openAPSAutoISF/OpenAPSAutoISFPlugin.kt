@@ -750,7 +750,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         }
         val workoutLog = if (workout?.isRunning(System.currentTimeMillis()) == true)
             ", workout at intensity ${round(workout.intensity, 1)} until ${dateUtil.timeString(workout.end)}" else ""
-        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}, $stepsLog$workoutLog)"
+        // The share of the muscle's uptake the liver makes up for in a hard workout, while it lasts.
+        val adrenalineLog = if (pools.adrenaline >= 0.005) ", liver makes up ${(pools.adrenaline * 100).roundToInt()}% of the uptake" else ""
+        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)
@@ -812,7 +814,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
         preferences.put(DoubleKey.ActivityMonitorIsfRatio, activityIsfRatio)
         var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityEffortWeight,\"activity_late_weight\":$activityRecoveryWeight"
-        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"curve_ratio\":$curveRatio,\"curve_isf_ratio\":$curveIsfRatio,\"activity_ratio\":$activityRatio,\"activity_isf_ratio\":$activityIsfRatio"
+        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"adrenaline\":${pools.adrenaline},\"curve_ratio\":$curveRatio,\"curve_isf_ratio\":$curveIsfRatio,\"activity_ratio\":$activityRatio,\"activity_isf_ratio\":$activityIsfRatio"
         activityMsg += ",\"inactivity_scale_factor\":$inactivity_scale_factor"
         activityMsg += ",\"recentSteps5Minutes\":$recentSteps5Minutes,\"recentSteps10Minutes\":$recentSteps10Minutes,\"recentSteps15Minutes\":$recentSteps15Minutes"
         activityMsg += ",\"recentSteps30Minutes\":$recentSteps30Minutes,\"recentSteps60Minutes\":$recentSteps60Minutes"

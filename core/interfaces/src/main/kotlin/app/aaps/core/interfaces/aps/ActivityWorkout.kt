@@ -4,7 +4,9 @@ package app.aaps.core.interfaces.aps
  * A workout marked by hand with the automation actions "Start workout" and "End workout", for the AutoISF activity
  * curve: from [start] until [end] the curve counts every minute at [intensity] at least, whatever the steps say, so that
  * a workout the step counter cannot see (gym, cycling, swimming) moves it as steps at that pace would. The longer the
- * workout runs, the more the curve's pools fill. Kept in the preferences (StringNonKey.ActivityWorkout) as [encode]
+ * workout runs, the more the curve's pools fill. Above intensity 1.2 the curve also counts the adrenaline of a hard
+ * workout, which has the liver make up for the muscle's uptake (all of it from 1.6 on): the uptake then cuts the basal
+ * rate after the workout rather than during it. Kept in the preferences (StringNonKey.ActivityWorkout) as [encode]
  * writes it.
  */
 data class ActivityWorkout(val start: Long, val end: Long, val intensity: Double) {

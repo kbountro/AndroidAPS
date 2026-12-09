@@ -4,6 +4,7 @@ import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.plugins.aps.openAPSAutoISF.ActivityCurve.State
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import kotlin.math.exp
 
 class ActivityCurveTest {
 
@@ -231,6 +232,7 @@ class ActivityCurveTest {
             assertThat(marked[i].fast).isWithin(1e-12).of(walked[i].fast)
             assertThat(marked[i].carry).isWithin(1e-12).of(walked[i].carry)
             assertThat(marked[i].late).isWithin(1e-12).of(walked[i].late)
+            assertThat(marked[i].adrenaline).isEqualTo(0.0)  // not hard enough for the liver to make up for the uptake
         }
         // the longer it runs, the more the late pool fills, less and less for each further minute
         val late = listOf(30L, 60L, 90L, 120L).map { length -> run(minutes(0, length.toInt()), workout = 1L..length, workoutIntensity = 1.0).last().late }
@@ -254,6 +256,71 @@ class ActivityCurveTest {
     }
 
     @Test
+    fun theAdrenalineShareFollowsTheWorkoutsIntensity() {
+        assertThat(ActivityCurve.adrenalineShare(0.0)).isEqualTo(0.0)
+        assertThat(ActivityCurve.adrenalineShare(1.0)).isEqualTo(0.0)
+        assertThat(ActivityCurve.adrenalineShare(1.2)).isEqualTo(0.0)
+        assertThat(ActivityCurve.adrenalineShare(1.4)).isWithin(1e-12).of(0.5)
+        assertThat(ActivityCurve.adrenalineShare(1.6)).isEqualTo(1.0)
+        assertThat(ActivityCurve.adrenalineShare(2.0)).isEqualTo(1.0)
+        assertThat(ActivityCurve.adrenalineShare(Double.NaN)).isEqualTo(0.0)
+    }
+
+    @Test
+    fun aHardWorkoutHoldsTheEffortPartUpUntilItEnds() {
+        // 90 minutes marked at 1.6: the liver makes up for all of the muscle's uptake, building up over minutes
+        val marked = run(minutes(0, 300), workout = 1L..90L, workoutIntensity = 1.6)
+        assertThat(marked[29].adrenaline).isWithin(1e-12).of(1.0 - exp(-30.0 / ActivityCurve.ADRENALINE_MINUTES))
+        for (i in 29 until 90) {
+            assertThat(ActivityCurve.effortPart(marked[i], 1.0, basalGlucose)).isAtLeast(0.98)
+            // the basal rate then takes about the recovery part alone, as the ISF does
+            assertThat(ratio(marked[i])).isWithin(0.011).of(ActivityCurve.isfRatio(marked[i], 1.0, 0.5))
+        }
+        // once it ends the adrenaline fades within minutes, while the carry-over pool's uptake goes on: the cut comes after
+        assertThat(marked[104].adrenaline).isWithin(1e-12).of((1.0 - exp(-90.0 / ActivityCurve.ADRENALINE_MINUTES)) * exp(-15.0 / ActivityCurve.ADRENALINE_MINUTES))
+        for (i in 94 until 140) assertThat(ratio(marked[i])).isEqualTo(0.5)
+        // the pools themselves fill as running at 160 steps/min (intensity 1.6) would, which raises no adrenaline: a
+        // runner's cadence says little about how hard the run is. The recovery part, the ISF's ratio, is the same.
+        val ran = run(minutes(160, 90) + minutes(0, 210))
+        for (i in ran.indices) {
+            assertThat(marked[i].fast).isWithin(1e-12).of(ran[i].fast)
+            assertThat(marked[i].carry).isWithin(1e-12).of(ran[i].carry)
+            assertThat(marked[i].late).isWithin(1e-12).of(ran[i].late)
+            assertThat(ran[i].adrenaline).isEqualTo(0.0)
+        }
+        assertThat(ratio(ran[59])).isEqualTo(0.5)
+        assertThat(ratio(marked[59])).isEqualTo(0.62)
+    }
+
+    @Test
+    fun aWorkoutBetweenModerateAndHardHalvesTheUptake() {
+        // marked at 1.4 against running at 150 steps/min (also 1.4): after 45 minutes the liver makes up for half
+        val marked = run(minutes(0, 45), workout = 1L..45L, workoutIntensity = 1.4).last()
+        val ran = run(minutes(150, 45)).last()
+        assertThat(marked.adrenaline).isWithin(1e-3).of(0.5)
+        val manyUnits = 1000.0  // a basal rate that clears far more than the uptake, so that no part reaches 0
+        assertThat(1.0 - ActivityCurve.effortPart(marked, 1.0, manyUnits)).isWithin(1e-4).of(0.5 * (1.0 - ActivityCurve.effortPart(ran, 1.0, manyUnits)))
+    }
+
+    @Test
+    fun advancingInOneGoEqualsAdvancingEveryMinuteThroughAHardWorkout() {
+        val steps = minutes(0, 3) + minutes(110, 10) + listOf(150, 0, 30, 120) + minutes(0, 20) + minutes(90, 5)
+        val workout = 6L..30L
+        val everyMinute = run(steps, workout = workout, workoutIntensity = 1.5).last()
+        val minutes = steps.mapIndexed { i, n -> (i + 1).toLong() to n }.filter { it.second > 0 }
+        val (_, inOneGo) = ActivityCurve.advance(0, State(), steps.size + 1L, minutes, workout, 1.5)
+        val (half, firstHalf) = ActivityCurve.advance(0, State(), 21, minutes.filter { it.first <= 20 }, workout, 1.5)
+        val (_, inTwoGoes) = ActivityCurve.advance(half, firstHalf, steps.size + 1L, minutes.filter { it.first > ActivityCurve.neededAfter(half) }, workout, 1.5)
+        assertThat(everyMinute.adrenaline).isGreaterThan(0.05)
+        for (s in listOf(inOneGo, inTwoGoes)) {
+            assertThat(s.fast).isWithin(1e-12).of(everyMinute.fast)
+            assertThat(s.carry).isWithin(1e-12).of(everyMinute.carry)
+            assertThat(s.late).isWithin(1e-12).of(everyMinute.late)
+            assertThat(s.adrenaline).isWithin(1e-12).of(everyMinute.adrenaline)
+        }
+    }
+
+    @Test
     fun aWorkoutRoundTripsAndABadOneIsIgnored() {
         val workout = ActivityWorkout(1_700_000_000_000L, 1_700_005_400_000L, 1.0)
         assertThat(ActivityWorkout.decode(workout.encode())).isEqualTo(workout)
@@ -268,12 +335,17 @@ class ActivityCurveTest {
 
     @Test
     fun storedStateRoundTripsAndBadStateIsIgnored() {
-        val s = State(0.1, 0.2, 0.3)
+        val s = State(0.1, 0.2, 0.3, 0.4)
         assertThat(ActivityCurve.decode(ActivityCurve.encode(29_505_678L, s))).isEqualTo(29_505_678L to s)
+        // a state stored before the adrenaline share reads as none
+        assertThat(ActivityCurve.decode("29505678,0.1,0.2,0.3")).isEqualTo(29_505_678L to State(0.1, 0.2, 0.3))
         assertThat(ActivityCurve.decode("")).isNull()
         assertThat(ActivityCurve.decode("1,2,3")).isNull()
+        assertThat(ActivityCurve.decode("1,0.1,0.2,0.3,0.4,0.5")).isNull()
         assertThat(ActivityCurve.decode("x,0.1,0.2,0.3")).isNull()
         assertThat(ActivityCurve.decode("1,-0.1,0.2,0.3")).isNull()
         assertThat(ActivityCurve.decode("1,NaN,0.2,0.3")).isNull()
+        assertThat(ActivityCurve.decode("1,0.1,0.2,0.3,1.5")).isNull()   // more than all of the uptake
+        assertThat(ActivityCurve.decode("1,0.1,0.2,0.3,-0.1")).isNull()
     }
 }

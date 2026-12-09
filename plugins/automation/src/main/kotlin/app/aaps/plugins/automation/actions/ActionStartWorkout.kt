@@ -20,8 +20,9 @@ import javax.inject.Inject
 
 /**
  * Starts a workout for the AutoISF activity curve ([ActivityWorkout]): from now on the curve counts every minute at
- * [intensity] at least, until [ActionEndWorkout] or, at the latest, after [duration]. A workout already running is
- * replaced; what the curve has counted of it stays.
+ * [intensity] at least, until [ActionEndWorkout] or, at the latest, after [duration]. Above 1.2 the workout counts as
+ * hard: adrenaline then holds glucose up during it, and the muscle's uptake cuts the basal rate after it instead. A
+ * workout already running is replaced; what the curve has counted of it stays.
  */
 class ActionStartWorkout(injector: HasAndroidInjector) : Action(injector) {
 

@@ -141,6 +141,14 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.0)
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 20 * 60_000L, now + 70 * 60_000L, 1.0).encode())
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7) // at the floor
+        // 30 minutes of a workout counted (the watch's 10 minutes are still awaited): at 1 the muscle's uptake takes the
+        // basal rate to the floor; at 1.6, hard, the liver makes up for it and the basal rate takes the recovery part
+        whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.5)
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 40 * 60_000L, now + 50 * 60_000L, 1.0).encode())
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5)
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 40 * 60_000L, now + 50 * 60_000L, 1.6).encode())
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.71)
+        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.72)
         StepService.clear()
     }
 

@@ -203,7 +203,7 @@
     <string name="start_workout">Start workout</string>
     <string name="end_workout">End workout</string>
     <string name="start_workout_description">Start workout: intensity %1$s, ends after %2$d min</string>
-    <string name="workout_intensity">Intensity\n(1 = vigorous, about 6 METs)</string>
+    <string name="workout_intensity">Intensity\n(1 = vigorous, about 6 METs.\nAbove 1.2, hard: adrenaline holds\nglucose up, fully from 1.6)</string>
     <string name="workout_ends_after">Ends by itself after [min]</string>
     <string name="workout_until">Workout until %1$s</string>
     <string name="workout_ended">Workout ended</string>
