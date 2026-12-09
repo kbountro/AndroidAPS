@@ -199,8 +199,8 @@
     <attr name="duraIsfColor" format="reference|color"/>
     <attr name="finalIsfColor" format="reference|color"/>
     <attr name="iobThColor" format="reference|color"/>
-    <attr name="activityEffortColor" format="reference|color"/>
-    <attr name="activityRecoveryColor" format="reference|color"/>
+    <attr name="activityBasalColor" format="reference|color"/>
+    <attr name="activityIsfColor" format="reference|color"/>
     <!-- Graph specific colors  -->
     <attr name="graphHorizontalLabelText" format="reference|color" />
     <attr name="graphVerticalLabelText" format="reference|color" />

@@ -6,7 +6,7 @@ import kotlin.math.min
 import kotlin.math.round
 
 /**
- * The activity monitor's sensitivity ratio from the phone's step counts, built from exercise physiology. Steps arrive
+ * The activity monitor's basal and ISF ratios from the phone's step counts, built from exercise physiology. Steps arrive
  * per minute (StepService) and every minute moves three pools:
  *
  *  - [State.fast]: working muscle's own glucose uptake, which needs no insulin and follows the effort within minutes
@@ -38,18 +38,19 @@ import kotlin.math.round
  * while the carry-over pool's uptake goes on: the effort part cuts the basal rate after a hard session rather than during
  * it. Steps never raise it: a runner's cadence hardly differs between an easy jog, which lowers glucose, and a hard run.
  *
- * The ratio is Breton's glucose equation held flat: the muscle's insulin-free uptake, less what the liver makes up for,
- * takes out part of the insulin need and the raised sensitivity divides what is left,
+ * The basal ratio is Breton's glucose equation held flat: the muscle's insulin-free uptake, less what the liver makes
+ * up for, takes out part of the insulin need and the raised sensitivity divides what is left,
  *
- *     ratio = max(floor, (1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline) / (basal * ISF))
- *                        / (1 + lateWeight * late)),
+ *     basal ratio = max(floor, effort / (1 + lateWeight * late)),
+ *     effort = 1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline) / (basal * ISF), not below 0,
  *
  * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The uptake depends on the
  * effort alone, in glucose; the profile's basal rate times its ISF, what the basal rate clears per hour, only turns it
- * into the share of the basal rate whose insulin it replaces, so the same walk takes the same insulin off at any hour. The graph and the settings
- * call its two parts effort (the numerator, from the fast and carry-over pools: [effortPart]) and recovery (the
- * denominator, from the late pool: [recoveryPart]). The loop puts the ratio on the basal rate. The ISF and iobTH take
- * the recovery part only ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within an
+ * into the share of the basal rate whose insulin it replaces, so the same walk takes the same insulin off at any hour.
+ * The settings and the loop's log call its two parts effort (the numerator, from the fast and carry-over pools:
+ * [effortPart]) and recovery (the denominator, from the late pool: [recoveryPart]). The loop puts the basal ratio on the
+ * basal rate. The ISF ratio, which iobTH takes too, is the recovery part only, max(floor, 1 / (1 + lateWeight * late)),
+ * also rounded ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within an
  * hour or two, which the cut basal rate already allows for. It makes no unit of insulin work better: while the insulin
  * on board acts for hours, dividing the ISF by it would tell the loop that all that insulin works up to twice as well,
  * and cutting iobTH by it would count the same glucose a second time.
@@ -211,11 +212,11 @@ internal object ActivityCurve {
     /** The recovery part of the ratio, 1 / (1 + lateWeight * late): the raised insulin sensitivity of the hours after. */
     fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * state.late)
 
-    /** The sensitivity ratio for the basal rate, see the class description; [basalGlucose] as for [effortPart]. */
+    /** The basal ratio, see the class description; [basalGlucose] as for [effortPart]. */
     fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double, basalGlucose: Double): Double =
         limited(effortPart(state, fastWeight, basalGlucose) / (1.0 + lateWeight * state.late), floor)
 
-    /** The sensitivity ratio for the ISF and iobTH: the recovery part only, see the class description. */
+    /** The ISF ratio, which iobTH takes too: the recovery part only, see the class description. */
     fun isfRatio(state: State, lateWeight: Double, floor: Double): Double = limited(1.0 / (1.0 + lateWeight * state.late), floor)
 
     /** [value] rounded to 0.01, at most 1 and not below [floor]. */

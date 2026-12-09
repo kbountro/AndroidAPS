@@ -239,8 +239,8 @@
         <item name="duraIsfColor">@color/duraIsfColor</item>
         <item name="finalIsfColor">@color/finalIsfColor</item>
         <item name="iobThColor">@color/iobThColor</item>
-        <item name="activityEffortColor">@color/activityEffortColor</item>
-        <item name="activityRecoveryColor">@color/activityRecoveryColor</item>
+        <item name="activityBasalColor">@color/activityBasalColor</item>
+        <item name="activityIsfColor">@color/activityIsfColor</item>
         <!---Popupmenu TextColor -->
         <item name="menuTextColor">@color/black</item>
         <item name="menuTextColorInverse">@color/black</item>

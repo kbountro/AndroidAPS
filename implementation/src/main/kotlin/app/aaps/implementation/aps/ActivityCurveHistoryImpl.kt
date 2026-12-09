@@ -11,7 +11,9 @@ import kotlin.math.roundToLong
 
 /**
  * [ActivityCurveHistory] kept in the preferences, so that it survives a restart without a database change: at most one
- * entry per 5 minutes, the values to 0.01, and a stretch of runs with the same values as its first and last entry.
+ * entry per 5 minutes, the ratio to 0.01, and a stretch of runs with the same ratio as its first and last entry. The
+ * entries of the versions that kept the activity curve's two parts instead are dropped: the next record replaces them,
+ * and the plugin works the two days out again from the stored step counts.
  */
 @Singleton
 class ActivityCurveHistoryImpl @Inject constructor(
@@ -32,9 +34,9 @@ class ActivityCurveHistoryImpl @Inject constructor(
     /** The latest run, in the slot still open. */
     private var pending: Entry? = null
 
-    override fun record(time: Long, effort: Double, recovery: Double) {
-        if (!valid(effort, recovery)) return
-        val entry = Entry(time, rounded(effort), rounded(recovery))
+    override fun record(time: Long, isfRatio: Double) {
+        if (!valid(isfRatio)) return
+        val entry = Entry(time, rounded(isfRatio))
         synchronized(lock) {
             val list = loadedLocked()
             val latest = pending ?: list.lastOrNull()
@@ -56,8 +58,8 @@ class ActivityCurveHistoryImpl @Inject constructor(
             val earlier = ArrayList<Entry>()
             for (e in entries) {
                 if (e.time >= first) break
-                if (!valid(e.effort, e.recovery) || (earlier.isNotEmpty() && e.time <= earlier.last().time)) continue
-                val entry = Entry(e.time, rounded(e.effort), rounded(e.recovery))
+                if (!valid(e.isfRatio) || (earlier.isNotEmpty() && e.time <= earlier.last().time)) continue
+                val entry = Entry(e.time, rounded(e.isfRatio))
                 if (earlier.isNotEmpty() && e.time / SLOT_MS == earlier.last().time / SLOT_MS) earlier[earlier.size - 1] = entry
                 else closeLocked(earlier, entry)
             }
@@ -74,7 +76,7 @@ class ActivityCurveHistoryImpl @Inject constructor(
         all.subList(first, all.size).filter { it.time <= to }
     }
 
-    /** Adds the closed slot's [entry]: one with the same values as the two before it moves the end of their stretch. */
+    /** Adds the closed slot's [entry]: one with the same ratio as the two before it moves the end of their stretch. */
     private fun closeLocked(list: MutableList<Entry>, entry: Entry) {
         val n = list.size
         if (n >= 2 && sameValues(list[n - 1], entry) && sameValues(list[n - 2], entry)) list[n - 1] = entry
@@ -88,11 +90,11 @@ class ActivityCurveHistoryImpl @Inject constructor(
     }
 
     private fun persistLocked(list: List<Entry>) =
-        preferences.put(StringNonKey.ActivityCurveHistory, (list + listOfNotNull(pending)).joinToString(";") { "${it.time},${it.effort},${it.recovery}" })
+        preferences.put(StringNonKey.ActivityCurveHistory, (list + listOfNotNull(pending)).joinToString(";") { "${it.time},${it.isfRatio}" })
 
-    private fun valid(vararg values: Double) = values.all { it >= 0.0 && !it.isInfinite() }
+    private fun valid(ratio: Double) = ratio > 0.0 && !ratio.isInfinite()
 
-    private fun sameValues(a: Entry, b: Entry) = a.effort == b.effort && a.recovery == b.recovery
+    private fun sameValues(a: Entry, b: Entry) = a.isfRatio == b.isfRatio
 
     private fun rounded(value: Double) = (value * 100.0).roundToLong() / 100.0
 
@@ -100,14 +102,14 @@ class ActivityCurveHistoryImpl @Inject constructor(
         done?.let { return it }
         val list = ArrayList<Entry>()
         for (item in preferences.get(StringNonKey.ActivityCurveHistory).split(';')) {
-            // time,effort,recovery; the first version also kept the ratio applied before the two parts, which is skipped
+            // time,isfRatio; the earlier versions' time,effort,recovery and time,applied,fast,late are no ISF ratios
             val f = item.split(',')
-            if (f.size != 3 && f.size != 4) continue
+            if (f.size != 2) continue
             val time = f[0].toLongOrNull() ?: continue
-            val values = f.takeLast(2).map { it.toDoubleOrNull() }
-            if (values.any { it == null || !(it >= 0.0) || it.isInfinite() }) continue
+            val ratio = f[1].toDoubleOrNull() ?: continue
+            if (!valid(ratio)) continue
             if (list.isNotEmpty() && time < list.last().time) continue // keep them in order
-            list.add(Entry(time, values[0]!!, values[1]!!))
+            list.add(Entry(time, ratio))
         }
         done = list
         return list

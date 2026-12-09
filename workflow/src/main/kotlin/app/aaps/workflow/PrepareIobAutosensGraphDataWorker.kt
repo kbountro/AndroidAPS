@@ -485,37 +485,33 @@ class PrepareIobAutosensGraphDataWorker(
             it.thickness = 8
         }
 
-        // ACTIVITY CURVE (AutoISF): thick, the ratio the loop applied to the basal rate and iobTH, every 5 minutes up to now,
-        // from the loop's own record of it (ActivityMultiplierHistory, two days); and the curve's two parts as each loop run
-        // computed them (ActivityCurveHistory, a day, from the first run of the version that keeps them)
-        val activityCurveArray: MutableList<ScaledDataPoint> = ArrayList()
-        val activityEffortArray: MutableList<ScaledDataPoint> = ArrayList()
-        val activityRecoveryArray: MutableList<ScaledDataPoint> = ArrayList()
+        // ACTIVITY CURVE (AutoISF): the ratios the activity monitor had the loop apply, 1 where it applied none. Thick, the
+        // basal ratio, every 5 minutes up to now, from the loop's own record of it (ActivityMultiplierHistory, two days); over
+        // it the ISF ratio, which iobTH takes too, as each loop run recorded it (ActivityCurveHistory, two days, worked out
+        // from the stored step counts before the first run of the version that keeps it)
+        val activityBasalArray: MutableList<ScaledDataPoint> = ArrayList()
+        val activityIsfArray: MutableList<ScaledDataPoint> = ArrayList()
         data.overviewData.maxActivityCurveValueFound = 1.0
         val fiveMinutes = 5 * 60 * 1000L
         val appliedUntil = min(endTime, dateUtil.now())
         var appliedTime = fromTime / fiveMinutes * fiveMinutes
         while (appliedTime <= appliedUntil) {
-            val applied = activityMultiplierHistory.multiplierAt(appliedTime)
-            activityCurveArray.add(ScaledDataPoint(appliedTime, applied, data.overviewData.activityCurveScale))
-            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, applied)
+            val basalRatio = activityMultiplierHistory.multiplierAt(appliedTime)
+            activityBasalArray.add(ScaledDataPoint(appliedTime, basalRatio, data.overviewData.activityCurveScale))
+            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, basalRatio)
             // the last point at the end itself, so that the line reaches now
             appliedTime = if (appliedTime < appliedUntil) min(appliedTime + fiveMinutes, appliedUntil) else appliedTime + 1
         }
         activityCurveHistory.entries(fromTime, endTime).forEach {
-            activityEffortArray.add(ScaledDataPoint(it.time, it.effort, data.overviewData.activityCurveScale))
-            activityRecoveryArray.add(ScaledDataPoint(it.time, it.recovery, data.overviewData.activityCurveScale))
+            activityIsfArray.add(ScaledDataPoint(it.time, it.isfRatio, data.overviewData.activityCurveScale))
+            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, it.isfRatio)
         }
-        data.overviewData.activityCurveSeries = LineGraphSeries(Array(activityCurveArray.size) { i -> activityCurveArray[i] }).also {
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.ratioColor)
+        data.overviewData.activityBasalSeries = LineGraphSeries(Array(activityBasalArray.size) { i -> activityBasalArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityBasalColor)
             it.thickness = 6
         }
-        data.overviewData.activityEffortSeries = LineGraphSeries(Array(activityEffortArray.size) { i -> activityEffortArray[i] }).also {
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityEffortColor)
-            it.thickness = 3
-        }
-        data.overviewData.activityRecoverySeries = LineGraphSeries(Array(activityRecoveryArray.size) { i -> activityRecoveryArray[i] }).also {
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityRecoveryColor)
+        data.overviewData.activityIsfSeries = LineGraphSeries(Array(activityIsfArray.size) { i -> activityIsfArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityIsfColor)
             it.thickness = 3
         }
 

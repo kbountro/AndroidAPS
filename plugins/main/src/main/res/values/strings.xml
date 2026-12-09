@@ -343,8 +343,8 @@
     <!-- AutoISF activity curve graph: the menu entry, and the graph's label, which names the curve's two parts only -->
     <string name="overview_show_activity_curve">Physical activity</string>
     <string name="activity_curve_shortname">PHYS ACT</string>
-    <string name="activity_curve_effort">effort</string>
-    <string name="activity_curve_recovery">recovery</string>
+    <string name="activity_curve_basal">basal</string>
+    <string name="activity_curve_isf">ISF</string>
     <string name="simple_mode_enabled">Simple mode enabled</string>
 
 </resources>

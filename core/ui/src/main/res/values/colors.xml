@@ -108,8 +108,8 @@
     <color name="duraIsfColor">#FF8800</color>
     <color name="finalIsfColor">#00FFFF</color>
     <color name="iobThColor">#00FFFF</color>
-    <color name="activityEffortColor">#E76624</color>
-    <color name="activityRecoveryColor">#9887EF</color>
+    <color name="activityBasalColor">#E76624</color>
+    <color name="activityIsfColor">#9887EF</color>
 
     <color name="ribbonDefault">#8C8C8C</color>
     <color name="daySelected">#D000FF00</color>

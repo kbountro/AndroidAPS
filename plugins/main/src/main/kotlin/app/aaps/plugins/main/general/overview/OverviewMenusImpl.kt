@@ -84,7 +84,7 @@ class OverviewMenusImpl @Inject constructor(
         BG_ISF(R.string.overview_show_bg_isf, app.aaps.core.ui.R.attr.bgIsfColor, app.aaps.core.ui.R.attr.menuTextColorInverse, primary = false, secondary = true, shortnameId = R.string.bg_isf_shortname),
         PP_ISF(R.string.overview_show_pp_isf, app.aaps.core.ui.R.attr.ppIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.pp_isf_shortname),
         DUR_ISF(R.string.overview_show_dura_isf, app.aaps.core.ui.R.attr.duraIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.dura_isf_shortname),
-        ACT_CURVE(R.string.overview_show_activity_curve, app.aaps.core.ui.R.attr.activityRecoveryColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.activity_curve_shortname),
+        ACT_CURVE(R.string.overview_show_activity_curve, app.aaps.core.ui.R.attr.activityIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.activity_curve_shortname),
     }
 
     private val runningAutoIsf: Boolean
@@ -135,11 +135,11 @@ class OverviewMenusImpl @Inject constructor(
         for (type in CharTypeData.entries)
             if (isActiveCharTypeData(graph,type.ordinal) && type.secondary) {
                 when (type) {
-                    // the activity curve's graph names its two parts only, each in its colour: the thick line is the ratio applied
+                    // the activity curve's graph names its two lines, each in its colour: the basal ratio and the ISF ratio
                     CharTypeData.ACT_CURVE -> {
-                        appendColoured(rh.gs(R.string.activity_curve_effort), app.aaps.core.ui.R.attr.activityEffortColor)
+                        appendColoured(rh.gs(R.string.activity_curve_basal), app.aaps.core.ui.R.attr.activityBasalColor)
                         r.append(" ")
-                        appendColoured(rh.gs(R.string.activity_curve_recovery), app.aaps.core.ui.R.attr.activityRecoveryColor)
+                        appendColoured(rh.gs(R.string.activity_curve_isf), app.aaps.core.ui.R.attr.activityIsfColor)
                     }
                     // drawn in several colours (deviations by their kind, the slope up and down): no one colour names them
                     CharTypeData.DEV, CharTypeData.DEVSLOPE -> r.append(rh.gs(type.shortnameId))

@@ -470,11 +470,11 @@ used by the other insulin models is unchanged.
 
 ## The activity curve
 
-AutoISF's activity monitor turns the phone's steps into its sensitivity ratio (basal x ratio, and the
-ISF divided and iobTH multiplied by the curve's recovery part, see below) with a continuous curve built from
-exercise physiology (`ActivityCurve` in plugins/aps), in place of its two steps (0.7, or 0.85, while the
-last 5 to 60 minutes held enough steps, and 1 again as soon as they did not). The basal it takes off
-is not given back when it fades (see the end of this section).
+AutoISF's activity monitor turns the phone's steps into two ratios, the basal ratio (basal x ratio) and
+the ISF ratio (the ISF divided and iobTH multiplied by it, the curve's recovery part, see below), with a
+continuous curve built from exercise physiology (`ActivityCurve` in plugins/aps), in place of its two
+steps (0.7, or 0.85, while the last 5 to 60 minutes held enough steps, and 1 again as soon as they did
+not). The basal it takes off is not given back when it fades (see the end of this section).
 
 Every minute of steps gives an intensity, the metabolic rate above rest in units of the vigorous
 threshold: 0 up to 40 steps/min (incidental and sporadic stepping in
@@ -607,22 +607,26 @@ jog, which lowers glucose, and a hard run. While the liver makes up for some of 
 log says how much.
 
 The graph menu on the home screen has a "Physical activity" graph (AutoISF, on the phone that loops;
-named apart from the insulin's "Activity"). Its thick line is the ratio the loop put on the basal rate,
-1 when the monitor applied none (a temp target sets the ratio instead, or the monitor is
-off), above 1 for inactivity. It comes from the loop's own record of that multiplier
-(`ActivityMultiplierHistory`, two days), so it reaches back before an update. Beside it are the
-curve's effort part (orange) and recovery part (purple) before the floor, and the graph's label names
-only those two, "effort" and "recovery", in their colours. Down to the floor the recovery part is the
-ISF's ratio. The two parts are kept from each loop run in the preferences for two days
-(`ActivityCurveHistory`, at most one entry per 5 minutes, a stretch of equal values as its first and
-last entry) rather than in the database: a new database column needs a migration, and installing a
-build without it afterwards would make Room drop and rebuild the whole database (it falls back to that
-whenever a migration is missing). For the time before the first loop run that recorded them, they are
-worked out once per app start from the step counts in the database, the phone's or the watch's
-5-minute counts: each spread evenly over its minutes and run through the same curve with the current
-weights, after a day of counts before it to fill the pools. So after an update or a new install the
-graph shows the last two days at once; spread evenly, stop and go comes out lower there than in the
-loop's own record, and what the loop recorded is never replaced. The graph runs from 0 to 0.2 above
+named apart from the insulin's "Activity"). It shows the two ratios as the loop applied them, which is
+all the curve does to the loop: the basal ratio (orange, thick) and the ISF ratio (purple), which iobTH
+takes too, both 1 when the monitor applied none (a temp target sets the ratio instead, or the monitor
+is off) and the same above 1 for inactivity. The label names them, "basal" and "ISF", in their colours.
+The ISF line is drawn over the basal line, so both show where they are the same; where the basal line
+runs below the ISF line, the gap is the muscle's own uptake, the effort part. The two parts themselves
+stay in the loop's log. The basal ratio comes from the loop's own record of that multiplier
+(`ActivityMultiplierHistory`, two days), so it reaches back before an update. The ISF ratio is kept
+from each loop run in the preferences for two days (`ActivityCurveHistory`, at most one entry per 5
+minutes, a stretch of equal values as its first and last entry) rather than in the database: a new
+database column needs a migration, and installing a build without it afterwards would make Room drop
+and rebuild the whole database (it falls back to that whenever a migration is missing). For the time
+before the first loop run that recorded it, it is worked out once per app start beside the recorded
+basal ratio: where that shows activity, from the step counts in the database, the phone's or the
+watch's 5-minute counts, each spread evenly over its minutes and run through the same curve with the
+current recovery weight and floor, after a day of counts before it to fill the pools; elsewhere it is
+the basal ratio itself. So after an update or a new install the graph shows the last two days at once;
+spread evenly, stop and go comes out lower there than in the loop's own record, and what the loop
+recorded is never replaced. The entries of the versions that kept the two parts instead are dropped and
+worked out again this way. The graph runs from 0 to 0.2 above
 its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
 top edge. Adding the graph keeps the graph menu's earlier choices: a new graph type now starts off
 instead of resetting them. The other lower graphs' labels name their lines in their colours too,
@@ -633,7 +637,7 @@ colour.
 
 Activity lowers the basal need, and the curve lowers the basal rate by that much. When the curve fades,
 the loop does not take the basal it held back for missed insulin and give it back: each loop run records
-the ratio it put on the basal rate (`ActivityMultiplierHistory`, the graph's thick line), and the
+the ratio it put on the basal rate (`ActivityMultiplierHistory`, the graph's basal line), and the
 Traffic Jam engine counts those minutes' basal against the lowered rate, during the activity and after
 it (see [The activity monitor's multiplier on the profile basal](#the-activity-monitors-multiplier-on-the-profile-basal)).
 It is not a small amount: with the defaults the curve holds back about 1.75 U per 1 U/h of profile

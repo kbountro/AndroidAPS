@@ -319,8 +319,9 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun theGraphsPastPartsAreWorkedOutFromTheStoredStepCounts() {
+    fun theGraphsPastIsfRatiosAreWorkedOutFromTheStoredStepCounts() {
         val fiveMinutes = 300_000L
+        val hour = 3_600_000L
         val now = 1_700_000_100_000L / fiveMinutes * fiveMinutes
         // a 30-minute walk at 110 steps a minute that ended about 3 hours ago, from the watch: its 6 blocks of 5 minutes,
         // each counted in a record taken in the block after it, centred on the 5-minute marks
@@ -330,8 +331,19 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         }
         whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenReturn(counts)
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(emptyList())
-        stubProfileClearing24()
-        openAPSAutoISFPlugin.backfillCurveParts(now, 1.0, 1.0)
+        // the basal ratio the loop recorded: inactivity a day ago, the walk's activity from its start until an hour ago,
+        // then a temp target that set the ratio instead
+        val walkStart = (walkBlock * 5 - 2) * 60_000L
+        val inactivity = (now - 24 * hour) until (now - 23 * hour)
+        whenever(activityMultiplierHistory.multiplierAt(any())).thenAnswer {
+            val time = it.getArgument<Long>(0)
+            when {
+                time in inactivity                    -> 1.3
+                time >= walkStart && time < now - hour -> 0.5
+                else                                   -> 1.0
+            }
+        }
+        openAPSAutoISFPlugin.backfillIsfRatios(now, 1.0, 0.5)
         val captor = argumentCaptor<List<ActivityCurveHistory.Entry>>()
         verify(activityCurveHistory).addEarlier(captor.capture())
         val entries = captor.firstValue
@@ -339,25 +351,21 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(entries).hasSize(48 * 12)
         assertThat(entries.first().time).isEqualTo(now - ActivityCurveHistory.KEEP_MS)
         assertThat(entries.last().time).isEqualTo(now - fiveMinutes)
-        // nothing before the walk; at its end the effort part used up and the recovery part as after a brisk walk
-        val walkStart = (walkBlock * 5 - 2) * 60_000L
-        for (e in entries.filter { it.time < walkStart }) {
-            assertThat(e.effort).isEqualTo(1.0)
-            assertThat(e.recovery).isEqualTo(1.0)
-        }
-        val walkEnd = entries.first { it.time == (walkBlock + 5) * fiveMinutes }
-        assertThat(walkEnd.effort).isEqualTo(0.0)
-        assertThat(walkEnd.recovery).isWithin(0.005).of(0.8652)
-        // nearly 3 hours on: the effort part all but back, the recovery part still well below 1
-        assertThat(entries.last().effort).isWithin(0.005).of(0.9875)
-        assertThat(entries.last().recovery).isWithin(0.005).of(0.8817)
+        // before the walk the basal ratio itself: inactivity's, which the ISF took too, and 1 where the monitor applied none
+        for (e in entries.filter { it.time < walkStart }) assertThat(e.isfRatio).isEqualTo(if (e.time in inactivity) 1.3 else 1.0)
+        // from the walk on, while the basal rate took the activity's ratio, the curve's ISF ratio: that of a brisk walk at
+        // its end and still two hours on
+        assertThat(entries.first { it.time == (walkBlock + 5) * fiveMinutes }.isfRatio).isEqualTo(0.87)
+        assertThat(entries.first { it.time == now - hour - fiveMinutes }.isfRatio).isEqualTo(0.87)
+        // and 1 while the temp target set the ratio
+        for (e in entries.filter { it.time >= now - hour }) assertThat(e.isfRatio).isEqualTo(1.0)
     }
 
     @Test
-    fun noPastPartsAreWorkedOutWhileTheLoopsOwnCoverTheTwoDays() {
+    fun noPastIsfRatiosAreWorkedOutWhileTheLoopsOwnCoverTheTwoDays() {
         val now = 1_700_000_100_000L
-        whenever(activityCurveHistory.entries(any(), any())).thenReturn(listOf(ActivityCurveHistory.Entry(now - ActivityCurveHistory.KEEP_MS - 300_000L, 1.0, 1.0)))
-        openAPSAutoISFPlugin.backfillCurveParts(now, 1.0, 1.0)
+        whenever(activityCurveHistory.entries(any(), any())).thenReturn(listOf(ActivityCurveHistory.Entry(now - ActivityCurveHistory.KEEP_MS - 300_000L, 1.0)))
+        openAPSAutoISFPlugin.backfillIsfRatios(now, 1.0, 0.5)
         verify(activityCurveHistory, never()).addEarlier(any())
     }
 

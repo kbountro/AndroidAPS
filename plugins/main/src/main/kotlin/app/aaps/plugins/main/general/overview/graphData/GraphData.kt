@@ -415,8 +415,8 @@ class GraphData @Inject constructor(
     }
 
     /**
-     * The AutoISF activity curve: the ratio applied, thick, over the curve's effort and recovery parts. From 0 to 0.2 above the
-     * highest value, at least 1: without activity the lines rest at 1, and at the top edge they would hide in it.
+     * The AutoISF activity curve: the basal ratio, thick, under the ISF ratio, so that both show where they are the same. From
+     * 0 to 0.2 above the highest value, at least 1: without activity the lines rest at 1, and at the top edge they would hide in it.
      */
     fun addActivityCurve(useForScale: Boolean, scale: Double) {
         val top = max(1.0, overviewData.maxActivityCurveValueFound) + 0.2
@@ -426,9 +426,8 @@ class GraphData @Inject constructor(
             yStep = 0.1
         }
         overviewData.activityCurveScale.multiplier = maxY * scale / top
-        addSeries(overviewData.activityRecoverySeries as LineGraphSeries<ScaledDataPoint>)
-        addSeries(overviewData.activityEffortSeries as LineGraphSeries<ScaledDataPoint>)
-        addSeries(overviewData.activityCurveSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityBasalSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityIsfSeries as LineGraphSeries<ScaledDataPoint>)
     }
 
 }
