@@ -243,7 +243,7 @@
     <string name="activity_fast_weight_title">Weight of the activity curve\'s effort part</string>
     <string name="activity_fast_weight_summary">Default: 1.0\nScales the effort part: working muscle taking up glucose without insulin, while you move and for up to about 2 hours after. It acts on the basal rate, not on the ISF or iobTH.\n0 turns it off.</string>
     <string name="activity_late_weight_title">Weight of the activity curve\'s recovery part</string>
-    <string name="activity_late_weight_summary">Default: 1.0\nScales the recovery part: the raised insulin sensitivity of the hours after activity, which builds with the work done, holds for hours and then fades: about half is left 11 hours after, almost none a day after. It acts on the basal rate, and on the ISF and iobTH, whose ratio it takes no lower than 0.5.\n0 turns it off.</string>
+    <string name="activity_late_weight_summary">Default: 1.0\nScales the recovery part: the raised insulin sensitivity of the hours after activity, which builds with the work done and fades over about 10 hours. It acts on the basal rate, and on the ISF and iobTH, whose ratio it takes no lower than 0.5.\n0 turns it off.</string>
     <string name="inactivity_scale_factor_title">Scale factor for final inactivity sensitivity</string>
     <string name="inactivity_scale_factor_summary" formatted="false">Default: 1.0\nIf inactivity is detected then its default contribution of 10% or 20% is scaled up or down by this ratio\nA value of 0.0 disables inactivity contribution to sensitivity</string>
     <string name="ignore_inactivity_overnight_title">Disable inactivity detection during sleep</string>
