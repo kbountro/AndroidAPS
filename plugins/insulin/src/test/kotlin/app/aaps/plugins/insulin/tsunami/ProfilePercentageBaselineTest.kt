@@ -23,14 +23,14 @@ import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
-import kotlin.math.abs
 
 /**
- * The profile baseline of the Traffic Jam engine ([TsunamiIobEngineImpl]) is the profile's own basal rate, without the
- * profile switch's percentage. A percentage changes only the basal the pump delivers, so the insulin it adds or
- * withholds is net basal IOB, exactly as from a temp basal at that rate, while the switch runs and after it ends.
- * A 1 U/h profile, a switch from 2 to 4 hours, a settled site, a CGM lag of 8 minutes and the defaults otherwise;
- * every request is in the past.
+ * Profile switch percentages in the profile baseline of the Traffic Jam engine ([TsunamiIobEngineImpl]). While a
+ * percentage is in force it counts in the baseline, so the insulin it adds or withholds is not insulin on board, in the
+ * IOB and in the minutes ahead. Once another percentage is in force, the minutes of the ended one count at the
+ * profile's own rate: the insulin it added and is still on board is IOB, the insulin it withheld negative IOB, exactly
+ * as from a temp basal at its rate. A 1 U/h profile, a switch from 2 to 4 hours unless said otherwise, a settled site,
+ * a CGM lag of 8 minutes and the defaults otherwise.
  */
 class ProfilePercentageBaselineTest {
 
@@ -40,8 +40,23 @@ class ProfilePercentageBaselineTest {
     private val switchStart = start + 2 * hour
     private val switchEnd = start + 4 * hour
 
-    /** The engine's results every 5 minutes for 10 hours from [start]: index 24 is the switch's start, 48 its end. */
-    private fun run(percentage: Int, tempBasals: List<TB> = emptyList(), multiplier: Double = 1.0): List<TsunamiIobResult> {
+    /** Every 5 minutes for 10 hours from [start]: index 24 is the switch's start, 48 its end. */
+    private val pastTimes = (0..120).map { start + it * 5 * minute }
+
+    /** [percentage] from the switch's start to its end, 100% otherwise. */
+    private fun switchTo(percentage: Int): (Long) -> Int = { time -> if (time in switchStart until switchEnd) percentage else 100 }
+
+    /**
+     * The engine's results at [times], with the profile at [percentageAt], [tempBasals], the activity monitor's
+     * [multiplier] from the switch's start to its end, and [now].
+     */
+    private fun run(
+        percentageAt: (Long) -> Int,
+        tempBasals: List<TB> = emptyList(),
+        multiplier: Double = 1.0,
+        now: Long = start + 10 * hour,
+        times: List<Long> = pastTimes
+    ): List<TsunamiIobResult> {
         val preferences = mock<Preferences>()
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSpeedMultiplier)).thenReturn(1.0)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteStartSpeed)).thenReturn(0.31)
@@ -58,14 +73,13 @@ class ProfilePercentageBaselineTest {
         }
         whenever(persistenceLayer.getExtendedBolusesStartingFromTimeToTime(any(), any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getTherapyEventDataFromTime(any(), any<TE.Type>(), any())).thenReturn(emptyList())
-        val plain = profileAt(100)
-        val switched = profileAt(percentage)
+        val profiles = HashMap<Int, Profile>()
         val profileFunction = mock<ProfileFunction>()
         whenever(profileFunction.getProfile(any<Long>())).thenAnswer { invocation ->
-            if (invocation.getArgument<Long>(0) in switchStart until switchEnd) switched else plain
+            percentageAt(invocation.getArgument(0)).let { percentage -> profiles.getOrPut(percentage) { profileAt(percentage) } }
         }
         val dateUtil = mock<DateUtil>()
-        whenever(dateUtil.now()).thenReturn(start + 10 * hour)
+        whenever(dateUtil.now()).thenReturn(now)
         val pump = mock<Pump>()
         whenever(pump.isFakingTempsByExtendedBoluses).thenReturn(false)
         val activePlugin = mock<ActivePlugin>()
@@ -78,7 +92,7 @@ class ProfilePercentageBaselineTest {
         whenever(rxBus.toObservable(EventNewHistoryData::class.java)).thenReturn(Observable.never())
         whenever(rxBus.toObservable(EventTherapyEventChange::class.java)).thenReturn(Observable.never())
         val engine = TsunamiIobEngineImpl(preferences, persistenceLayer, profileFunction, dateUtil, activePlugin, multipliers, rxBus)
-        return (0..120).map { k -> engine.resultAt(start + k * 5 * minute, 1.0) }
+        return times.map { engine.resultAt(it, 1.0) }
     }
 
     /** A 1 U/h profile at [percentage]: its basal rate is the percentage of 1 U/h, as a profile switch's. */
@@ -96,51 +110,76 @@ class ProfilePercentageBaselineTest {
         assertThat(actual.activity).isWithin(1e-12).of(expected.activity)
     }
 
-    private fun assertSameRuns(actual: List<TsunamiIobResult>, expected: List<TsunamiIobResult>) {
-        assertThat(actual.size).isEqualTo(expected.size)
-        for (i in actual.indices) {
-            assertSame(actual[i].basalNetTotal, expected[i].basalNetTotal)
-            assertSame(actual[i].basalNetAutoTotal, expected[i].basalNetAutoTotal)
-            assertSame(actual[i].profileBaselineTotal, expected[i].profileBaselineTotal)
-        }
+    private fun assertSameResults(actual: TsunamiIobResult, expected: TsunamiIobResult) {
+        assertSame(actual.basalNetTotal, expected.basalNetTotal)
+        assertSame(actual.basalNetAutoTotal, expected.basalNetAutoTotal)
+        assertSame(actual.profileBaselineTotal, expected.profileBaselineTotal)
+    }
+
+    private fun assertNoNetBasal(result: TsunamiIobResult) {
+        assertThat(result.basalNetTotal.iob).isWithin(1e-9).of(0.0)
+        assertThat(result.basalNetTotal.activity).isWithin(1e-12).of(0.0)
+        assertThat(result.basalNetAutoTotal.iob).isWithin(1e-9).of(0.0)
     }
 
     @Test
     fun atOneHundredPercentTheProfileBasalLeavesNoNetBasalIob() {
-        for (result in run(100)) {
-            assertThat(abs(result.basalNetTotal.iob)).isLessThan(1e-9)
-            assertThat(abs(result.basalNetTotal.activity)).isLessThan(1e-12)
-        }
+        run({ 100 }).forEach { assertNoNetBasal(it) }
     }
 
     @Test
-    fun aBoostCountsLikeATempBasalAtItsRateWhileItRunsAndAfterItEnds() {
-        val boost = run(150)
-        assertSameRuns(boost, run(100, tempOverTheSwitch(1.5)))
-        // The baseline is the 1 U/h profile throughout, so the switch's extra 0.5 U/h is insulin on board.
-        val plain = run(100)
-        for (i in boost.indices) assertSame(boost[i].profileBaselineTotal, plain[i].profileBaselineTotal)
-        assertThat(boost[24].basalNetTotal.iob).isWithin(1e-9).of(0.0)
-        // The README's figures: of the 1 U the switch adds, 0.65 U is on board when it ends and 0.31 U an hour later.
-        assertThat(boost[36].basalNetTotal.iob).isWithin(0.005).of(0.43)
+    fun aBoostIsNotIobWhileItRunsAndItsExtraIsOnceItHasEnded() {
+        val boost = run(switchTo(150))
+        val temp = run({ 100 }, tempOverTheSwitch(1.5))
+        for (i in 0..47) assertNoNetBasal(boost[i])
+        for (i in 48..120) assertSameResults(boost[i], temp[i])
+        // The README's figures: of the 1 U the switch added, 0.65 U is on board when it ends and 0.31 U an hour later.
         assertThat(boost[48].basalNetTotal.iob).isWithin(0.005).of(0.65)
         assertThat(boost[60].basalNetTotal.iob).isWithin(0.005).of(0.31)
     }
 
     @Test
-    fun aCutCountsTheInsulinItWithholds() {
-        val cut = run(50)
-        assertSameRuns(cut, run(100, tempOverTheSwitch(0.5)))
+    fun aCutIsNotIobWhileItRunsAndWhatItWithheldIsNegativeIobOnceItHasEnded() {
+        val cut = run(switchTo(50))
+        val temp = run({ 100 }, tempOverTheSwitch(0.5))
+        for (i in 0..47) assertNoNetBasal(cut[i])
+        for (i in 48..120) assertSameResults(cut[i], temp[i])
         assertThat(cut[48].basalNetTotal.iob).isWithin(0.005).of(-0.65)
     }
 
     @Test
-    fun theActivityMultiplierAppliesToTheProfilesOwnRate() {
-        // The loop delivered the profile switch's 1.5 U/h while the activity monitor had it multiply the basal by
-        // 0.8: the baseline is 0.8 U/h, not 1.2, as with a temp basal of 1.5 U/h on the 100% profile.
-        val boost = run(150, multiplier = 0.8)
-        assertSameRuns(boost, run(100, tempOverTheSwitch(1.5), multiplier = 0.8))
-        assertThat(boost[48].basalNetTotal.iob).isGreaterThan(run(150)[48].basalNetTotal.iob)
+    fun theForecastDoesNotCountThePercentageInForce() {
+        // Now is an hour into a 150% switch with no end set: neither the insulin it added so far nor the insulin it
+        // will add in the next 2 hours is insulin on board.
+        val now = switchStart + hour
+        run({ time -> if (time >= switchStart) 150 else 100 }, now = now, times = (-12..24).map { now + it * 5 * minute })
+            .forEach { assertNoNetBasal(it) }
+    }
+
+    @Test
+    fun aPercentageHasEndedOnceAnotherIsInForce() {
+        // 150% from 2 to 4 hours, then 130% with no end: from 4 hours on, the 150% counts as a temp basal at its rate,
+        // the 130% in force not at all.
+        val switches = run({ time -> if (time < switchStart) 100 else if (time < switchEnd) 150 else 130 })
+        val temp = run({ 100 }, tempOverTheSwitch(1.5))
+        for (i in 0..47) assertNoNetBasal(switches[i])
+        for (i in 48..120) {
+            assertSame(switches[i].basalNetTotal, temp[i].basalNetTotal)
+            assertSame(switches[i].basalNetAutoTotal, temp[i].basalNetAutoTotal)
+        }
+    }
+
+    @Test
+    fun theActivityMultiplierAppliesToTheBaselineBothWays() {
+        // The activity monitor had the loop multiply the basal by 0.8 over the 150% switch, and the pump delivered the
+        // switch's 1.5 U/h. While the switch is in force the baseline is 1.5 x 0.8 = 1.2 U/h: 0.3 U/h on board, 0.6 of
+        // what a temp basal of 1.5 U/h on the 100% profile leaves. Once it has ended, the baseline is 1 x 0.8 U/h, as
+        // with that temp basal under the same multiplier.
+        val boost = run(switchTo(150), multiplier = 0.8)
+        val temp = run({ 100 }, tempOverTheSwitch(1.5))
+        for (i in 25..47) assertThat(boost[i].basalNetTotal.iob).isWithin(1e-9).of(0.6 * temp[i].basalNetTotal.iob)
+        val tempUnderTheMultiplier = run({ 100 }, tempOverTheSwitch(1.5), multiplier = 0.8)
+        for (i in 48..120) assertSameResults(boost[i], tempUnderTheMultiplier[i])
         for (result in boost) assertSame(result.basalNetAutoTotal, result.basalNetTotal)
     }
 }
