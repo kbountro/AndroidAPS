@@ -48,7 +48,7 @@ given nor when the depot's rate is re-evaluated. Nor does a dose ever lower it: 
 more leaves the depot at every later moment than without it (8U, then 4U a quarter of an hour later,
 never gives less activity than the 8U alone; Python replica of the engine).
 
-Profile basal (the true baseline, evaluated as if nothing else was happening) is tracked independently as usual, following the same mechanism among its own doses only: each minute of profile basal interacts with the rest of the profile basal by the dose interaction value (see below), never with delivered insulin, so with no temp basal and no other insulin running it evolves identically to delivered basal, and it is the same every day for the same profile. The IOB the loop uses (bolus IOB + net basal IOB) is total IOB minus profile basal IOB, where total IOB is all insulin on board at the site (boluses, SMBs, extended boluses and delivered basal), computed every minute as above. Above a dose interaction of 0, boluses, SMBs and extended boluses that take the depot above 5U also slow the delivered basal; the basal they hold back is part of total IOB, and AAPS shows it under net basal IOB even with no temp running. The zero-temp IOB used for the zero-temp prediction is the same difference from a run with delivered basal stopped one minute from now, IOB and activity both.
+Profile basal (the true baseline, evaluated as if nothing else was happening) is tracked independently as usual, at the profile's own rate, without a profile switch's percentage (see [Profile percentages and the profile baseline](#profile-percentages-and-the-profile-baseline)), following the same mechanism among its own doses only: each minute of profile basal interacts with the rest of the profile basal by the dose interaction value (see below), never with delivered insulin, so with no temp basal, the profile at 100% and no other insulin running it evolves identically to delivered basal, and it is the same every day for the same profile. The IOB the loop uses (bolus IOB + net basal IOB) is total IOB minus profile basal IOB, where total IOB is all insulin on board at the site (boluses, SMBs, extended boluses and delivered basal), computed every minute as above. Above a dose interaction of 0, boluses, SMBs and extended boluses that take the depot above 5U also slow the delivered basal; the basal they hold back is part of total IOB, and AAPS shows it under net basal IOB even with no temp running. The zero-temp IOB used for the zero-temp prediction is the same difference from a run with delivered basal stopped one minute from now, IOB and activity both.
 
 ## Absorption rates and the fit
 
@@ -446,6 +446,21 @@ interaction set, and matches the engine for a lone bolus on a settled site given
 activity to rounding, its IOB less the 0.18-0.24% still on board at the 480-minute horizon, which the curve
 subtracts so that it ends at 0 there.
 
+## Profile percentages and the profile baseline
+
+The profile baseline is the profile's own basal rate, without a profile switch's percentage. A percentage
+changes only the basal the pump delivers, so the insulin it adds or withholds counts as insulin on board,
+exactly as from a temp basal at that rate on the plain profile, while the switch runs and after it ends.
+Stock AAPS counts basal against the profile rate times the percentage in force at the time, so the extra
+insulin of a switch above 100% never shows as IOB, not even after the switch has ended while that insulin
+is still acting. On a 1 U/h profile, 150% for 2 hours adds 1 U: 0.65 U of it is still on board when the
+switch ends, and 0.31 U an hour later (settled site, CGM lag 8 minutes). Here that insulin is IOB. Below
+100% the insulin withheld is negative IOB in the same way, as from a low temp basal. In the IOB arrays
+of the forecast, the minutes ahead assume the pump keeps delivering the switch's rate, so they include the
+insulin it is about to add. A switch to another profile, and a profile switch's time shift, still set the
+baseline: only the percentage is left out. This acts in the Traffic Jam engine only; the stock calculator
+used by the other insulin models is unchanged.
+
 ## The activity monitor's multiplier on the profile basal
 
 AutoISF's activity monitor multiplies the profile basal rate: below 1 during and after activity (the
@@ -459,8 +474,9 @@ Each AutoISF run now records the multiplier it applied (`ActivityMultiplierHisto
 preferences for two days; the activity ratio whenever `determine_basal` applied it, for activity or
 inactivity, unless a high or low temp target set the ratio instead). A run's multiplier holds until
 the next run, or for 30 minutes if none follows. For every past minute it covers, the engine takes
-profile basal x multiplier as that minute's profile basal, now and later: it is the profile baseline,
-and the autosens-adjusted one too, since the activity multiplier replaced the autosens ratio then. The
+profile basal (its own rate, without a profile switch's percentage) x multiplier as that minute's profile
+basal, now and later: it is the profile baseline, and the autosens-adjusted one too, since the activity
+multiplier replaced the autosens ratio then. The
 delivered basal counts against it whatever the loop chose to deliver: the hour above leaves 0 U, during
 and after it; a 20-minute zero temp inside it leaves the 0.7 U/h it withheld for those 20 minutes
 (-0.24 U); a loop that delivered the plain profile rate anyway shows the 0.3 U/h above the lowered

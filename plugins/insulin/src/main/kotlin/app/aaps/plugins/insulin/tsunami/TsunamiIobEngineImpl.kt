@@ -761,17 +761,23 @@ class TsunamiIobEngineImpl @Inject constructor(
                         }
                     }
 
-                    // 4. The profile basal the loop knew (ActivityMultiplierHistory): in a past minute in which
-                    // AutoISF's activity monitor had it multiply the profile basal rate (below 1 for activity, above
-                    // 1 for inactivity), that product is the minute's profile basal, now and later. It is the profile
-                    // baseline, and the autosens-adjusted baseline too, since the activity multiplier replaced the
-                    // autosens ratio then; the delivered basal counts against it whatever the loop chose to deliver.
-                    // The future minutes of the IOB arrays and of the zero-temp projection keep the profile rate.
+                    // 4. The profile baseline: the profile's own basal rate, without the profile switch's percentage.
+                    // A percentage changes only the rate the pump delivers (absoluteRate, above), so the insulin it
+                    // adds or withholds counts as insulin on board, while the switch runs and after it ends, like a
+                    // temp basal at that rate.
+                    // In a past minute in which AutoISF's activity monitor had the loop multiply the basal rate
+                    // (ActivityMultiplierHistory: below 1 for activity, above 1 for inactivity), the baseline is the
+                    // own rate times that multiplier, now and later. It is the profile baseline, and the
+                    // autosens-adjusted baseline too, since the activity multiplier replaced the autosens ratio then;
+                    // the delivered basal counts against it whatever the loop chose to deliver. The future minutes of
+                    // the IOB arrays and of the zero-temp projection take no multiplier.
+                    val percentage = profile.percentage
+                    val ownRate = if (percentage > 0) profileRate * 100.0 / percentage else profileRate
                     val activityMultiplier = if (bTime < currentNow) activityMultiplierHistory.multiplierAt(bTime) else 1.0
-                    val basalRate = profileRate * activityMultiplier
+                    val basalRate = ownRate * activityMultiplier
                     val absAmt = absoluteRate * (durationMins / 60.0)
                     val profAmt = basalRate * (durationMins / 60.0)
-                    val autoProfAmt = (if (activityMultiplier != 1.0) basalRate else profileRate * sensitivityRatio) * (durationMins / 60.0)
+                    val autoProfAmt = (if (activityMultiplier != 1.0) basalRate else ownRate * sensitivityRatio) * (durationMins / 60.0)
 
                     val dose = getOrCreate(nextTime)
 
@@ -817,13 +823,15 @@ class TsunamiIobEngineImpl @Inject constructor(
      *    (profile rate, temp basals, zero temps and temps faked by extended boluses alike) - so an
      *    SMB cascade jams and a basal rate slows the doses given on top of it.
      *  - [PROFILE]: the theoretical profile baseline, the profile basal alone, by the same rule -
-     *    in the past minutes in which AutoISF's activity monitor multiplied it, the profile basal
-     *    the loop knew then (buildDoseEventTimeline, step 4).
+     *    the profile's own rate, without the profile switch's percentage, and in the past minutes in
+     *    which AutoISF's activity monitor multiplied it, that rate times the multiplier
+     *    (buildDoseEventTimeline, step 4).
      *    autoProfileBasal (which scales with sensitivityRatio) moves at the profile basal's rate and
      *    must never feed back into it, or the "ground truth" profile curve would shift with autosens
      *    instead of reflecting only the programmed rate. With no temp basal, no other insulin on
-     *    board and no activity multiplier the delivered and profile basal evolve identically and net
-     *    basal IOB stays zero.
+     *    board, the profile at 100% and no activity multiplier the delivered and profile basal evolve
+     *    identically and net basal IOB stays zero; at another percentage, the insulin the percentage
+     *    adds or withholds is net basal IOB, as from a temp basal at that rate.
      *    The loop's IOB, bolus + extended bolus + net basal (TsunamiAwareIobCobCalculator), is then
      *    the total on board of all [DELIVERED] insulin minus this profile baseline. At m > 0 boluses,
      *    SMBs and extended boluses slow the delivered basal's shared branch; the basal they hold back

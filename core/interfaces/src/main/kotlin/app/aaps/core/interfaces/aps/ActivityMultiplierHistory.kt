@@ -3,8 +3,9 @@ package app.aaps.core.interfaces.aps
 /**
  * The multiplier AutoISF's activity monitor puts on the profile basal rate, over time. While it detects activity
  * (below 1) or inactivity (above 1), the loop's profile basal is the profile rate times it. Each loop run records the
- * multiplier it applied, and the insulin engine keeps using it afterwards as those minutes' profile baseline: the
- * basal the loop delivered is counted against the profile basal it knew then, whatever it chose to deliver.
+ * multiplier it applied, and the insulin engine keeps using it afterwards for those minutes' profile baseline, the
+ * profile's own rate (without a profile switch's percentage) times the multiplier: the basal the loop delivered is
+ * counted against it, whatever the loop chose to deliver.
  */
 interface ActivityMultiplierHistory {
 
