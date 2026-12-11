@@ -21,6 +21,7 @@ import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.extensions.convertedToAbsolute
 import app.aaps.core.objects.extensions.plus
+import app.aaps.core.objects.profile.ProfileSealed
 import io.reactivex.rxjava3.disposables.CompositeDisposable
 import io.reactivex.rxjava3.kotlin.plusAssign
 import javax.inject.Inject
@@ -182,7 +183,8 @@ class TsunamiIobEngineImpl @Inject constructor(
             return lookUpBasal(minute).also { minuteBasals[i] = it ?: NoProfile }
         }
 
-        private fun lookUpBasal(minute: Long): MinuteBasal? = profileFunction.getProfile(minute)?.let { MinuteBasal(it, it.getBasal(minute)) }
+        private fun lookUpBasal(minute: Long): MinuteBasal? =
+            profileFunction.getProfile(minute)?.let { MinuteBasal(it, it.getBasal(minute), switchPercentage(it)) }
 
         /** The first index whose key is at least [key], in a list sorted by it. */
         private fun <T> firstAtOrAfter(list: List<T>, key: Long, keyOf: (T) -> Long): Int {
@@ -196,8 +198,17 @@ class TsunamiIobEngineImpl @Inject constructor(
         }
     }
 
-    private class MinuteBasal(val profile: Profile, val rate: Double)
+    /** A minute's profile, its basal rate then, and the profile switch percentage in that rate. */
+    private class MinuteBasal(val profile: Profile, val rate: Double, val percentage: Int)
     private object NoProfile
+
+    /**
+     * The profile switch percentage in [profile]'s basal rates. ProfileFunction.getProfile(time) returns the effective
+     * profile switch in force then, whose rates are already the profile's times the percentage, time-shifted, and which
+     * reports 100% as its own percentage: the percentage it was made with is its originalPercentage.
+     */
+    private fun switchPercentage(profile: Profile): Int =
+        if (profile is ProfileSealed.EPS) profile.value.originalPercentage else profile.percentage
 
     /**
      * Records covering [from]..[to]. Requests reaching into the range around now (the loop, autosens, the IOB
@@ -713,11 +724,11 @@ class TsunamiIobEngineImpl @Inject constructor(
         // Where the profile switch percentage in force at percentageReference started: the first minute of the run of
         // minutes before it with that same percentage (step 4). With no profile then, no minute is in a run.
         val referenceMinute = Math.floorDiv(percentageReference, 60_000L) * 60_000L
-        val referencePercentage = records.minuteBasal(referenceMinute)?.profile?.percentage
+        val referencePercentage = records.minuteBasal(referenceMinute)?.percentage
         var percentageRunStart = if (referencePercentage == null) Long.MAX_VALUE else referenceMinute
         if (referencePercentage != null)
             while (percentageRunStart - 60_000L >= alignedFromTime &&
-                records.minuteBasal(percentageRunStart - 60_000L)?.profile?.percentage == referencePercentage
+                records.minuteBasal(percentageRunStart - 60_000L)?.percentage == referencePercentage
             ) percentageRunStart -= 60_000L
 
         while (bTime < toTime) {
@@ -789,7 +800,7 @@ class TsunamiIobEngineImpl @Inject constructor(
                     // baseline too, since the activity multiplier replaced the autosens ratio then; the delivered basal
                     // counts against it whatever the loop chose to deliver. The future minutes of the IOB arrays and of
                     // the zero-temp projection take no multiplier.
-                    val percentage = profile.percentage
+                    val percentage = minuteBasal.percentage
                     val baseRate =
                         if (bTime >= percentageRunStart || percentage <= 0) profileRate
                         else profileRate * 100.0 / percentage

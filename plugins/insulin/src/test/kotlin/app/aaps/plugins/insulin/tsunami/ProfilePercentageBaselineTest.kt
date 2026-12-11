@@ -1,7 +1,12 @@
 package app.aaps.plugins.insulin.tsunami
 
+import app.aaps.core.data.model.EPS
+import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.ICfg
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
+import app.aaps.core.data.model.data.Block
+import app.aaps.core.data.model.data.TargetBlock
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -16,6 +21,7 @@ import app.aaps.core.interfaces.rx.events.EventTherapyEventChange
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.objects.profile.ProfileSealed
 import com.google.common.truth.Truth.assertThat
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.Single
@@ -95,11 +101,27 @@ class ProfilePercentageBaselineTest {
         return times.map { engine.resultAt(it, 1.0) }
     }
 
-    /** A 1 U/h profile at [percentage]: its basal rate is the percentage of 1 U/h, as a profile switch's. */
-    private fun profileAt(percentage: Int): Profile = mock<Profile>().also {
-        whenever(it.percentage).thenReturn(percentage)
-        whenever(it.getBasal(any<Long>())).thenReturn(percentage / 100.0)
-    }
+    /**
+     * A 1 U/h profile at [percentage] as ProfileFunction.getProfile(time) returns it: the effective profile switch,
+     * whose rate is already the percentage of 1 U/h and which keeps the percentage as its originalPercentage.
+     */
+    private fun profileAt(percentage: Int): Profile = ProfileSealed.EPS(
+        EPS(
+            timestamp = start,
+            basalBlocks = listOf(Block(24 * hour, percentage / 100.0)),
+            isfBlocks = listOf(Block(24 * hour, 50.0)),
+            icBlocks = listOf(Block(24 * hour, 10.0)),
+            targetBlocks = listOf(TargetBlock(24 * hour, 100.0, 100.0)),
+            glucoseUnit = GlucoseUnit.MGDL,
+            originalProfileName = "",
+            originalCustomizedName = "",
+            originalTimeshift = 0,
+            originalPercentage = percentage,
+            originalDuration = 0,
+            originalEnd = 0,
+            iCfg = ICfg("", 0, 0)
+        ), null
+    )
 
     /** A temp basal at [rate] U/h over the switch's hours, on the 100% profile. */
     private fun tempOverTheSwitch(rate: Double) =
@@ -125,6 +147,14 @@ class ProfilePercentageBaselineTest {
     @Test
     fun atOneHundredPercentTheProfileBasalLeavesNoNetBasalIob() {
         run({ 100 }).forEach { assertNoNetBasal(it) }
+    }
+
+    @Test
+    fun anEffectiveProfileSwitchKeepsItsPercentageApartFromItsOwn() {
+        // Its rate includes the percentage, and it reports 100%: the engine reads the percentage it was made with.
+        val switched = profileAt(150)
+        assertThat(switched.getBasal(switchStart)).isWithin(1e-12).of(1.5)
+        assertThat(switched.percentage).isEqualTo(100)
     }
 
     @Test
