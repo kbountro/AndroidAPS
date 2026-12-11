@@ -14,8 +14,15 @@ import kotlin.math.round
  *  - [State.carry]: what of that uptake lingers once the effort stops. It fills while you move and empties over 40
  *    minutes, so it is all but gone 2 hours after (the insulin-independent phase after exercise), and what is left
  *    after a bout grows with its length;
- *  - [State.late]: the raised insulin sensitivity of the hours after, which builds with the work done, saturates as
- *    the muscle's glycogen to replace runs out, and fades over 10 hours (Breton 2008, Dalla Man 2009).
+ *  - [State.late]: the raised insulin sensitivity of the hours after, which builds with the work done and saturates as
+ *    the muscle's glycogen to replace runs out (Breton 2008). It holds for hours, then ends: it passes through
+ *    [LATE_STAGES] stages in a row ([State.lateStages]), [LATE_MEAN_MINUTES] minutes on average in all, and fades only
+ *    as it leaves the last. Of what 45 minutes at intensity 1 leave, all is left 3 hours after, 72% after 8, 47% after
+ *    11, 13% after 17 and 2% after 24. Held at an insulin level, adolescents with type 1 diabetes needed more glucose
+ *    than on a day of rest for 11 hours after 45 minutes of moderate exercise, falling slowly, and not significantly
+ *    more from 13 hours after on (Davey 2013; in McMahon 2007, raised again 6.5 to 11.5 hours after, and not later). A
+ *    single exponential fade of 10 hours, as in Breton 2008, lost about a quarter in the first 3 hours and left 9% a
+ *    day after.
  *
  * Every minute counts at its own pace, from more than [THRESHOLD_STEPS_PER_MINUTE] steps on: below that, stepping is
  * incidental or sporadic in Tudor-Locke's minute-by-minute cadence bands. Each minute's intensity is spread evenly over
@@ -73,8 +80,14 @@ internal object ActivityCurve {
     /** At intensity 1 the late pool fills toward saturation with this time constant, minutes. */
     const val LATE_DOSE_MINUTES = 90.0
 
-    /** Time constant the late pool fades with, minutes. */
-    const val LATE_MINUTES = 600.0
+    /** The stages the late pool passes through in a row: it fills the first and leaves from the last. */
+    const val LATE_STAGES = 5
+
+    /** The time the late pool takes on average to pass through all its stages, minutes. */
+    const val LATE_MEAN_MINUTES = 690.0
+
+    /** Terms of the series [lateMinute] sums: the late pool's rates stay below 0.12 a minute, so the first term left out is below 1e-20. */
+    private const val LATE_SERIES_TERMS = 12
 
     /**
      * Glucose the working muscle takes up without insulin, mg/dL per hour per unit of the fast and carry-over pools, at
@@ -104,13 +117,26 @@ internal object ActivityCurve {
 
     /**
      * The lowest ISF ratio, whatever the floor setting: insulin counts as at most twice as effective. The late pool's
-     * saturation keeps the recovery part above 1 / (1 + 0.93 lateWeight), 0.52 at recovery weight 1 even after the most
+     * saturation keeps the recovery part above 1 / (1 + 0.94 lateWeight), 0.52 at recovery weight 1 even after the most
      * intense effort without end, so it only holds with a higher recovery weight.
      */
     const val ISF_RATIO_FLOOR = 0.5
 
-    /** The pools, and [adrenaline]: the share of the uptake (fast + carry) the liver makes up for, 0 to 1. */
-    data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0, val adrenaline: Double = 0.0)
+    /**
+     * The pools, and [adrenaline]: the share of the uptake (fast + carry) the liver makes up for, 0 to 1. The late pool
+     * is kept as its [LATE_STAGES] stages, the first one first; [late] is all of it.
+     */
+    data class State(
+        val fast: Double = 0.0, val carry: Double = 0.0, val lateStages: List<Double> = List(LATE_STAGES) { 0.0 }, val adrenaline: Double = 0.0
+    ) {
+
+        init {
+            require(lateStages.size == LATE_STAGES) { "The late pool has $LATE_STAGES stages, not ${lateStages.size}" }
+        }
+
+        /** The late pool: all of its stages. */
+        val late: Double get() = lateStages.sum()
+    }
 
     /**
      * Intensity of a minute: metabolic rate above rest in units of the vigorous threshold, (METs - 1) / 5, from its
@@ -140,12 +166,8 @@ internal object ActivityCurve {
     fun step(state: State, u: Double, adrenalineTarget: Double = 0.0): State {
         val fast = u + (state.fast - u) * exp(-1.0 / FAST_MINUTES)
         val carry = u + (state.carry - u) * exp(-1.0 / CARRY_MINUTES)
-        // dLate/dt = u (1 - late) / LATE_DOSE_MINUTES - late / LATE_MINUTES
-        val k = u / LATE_DOSE_MINUTES + 1.0 / LATE_MINUTES
-        val lateTarget = u / LATE_DOSE_MINUTES / k
-        val late = lateTarget + (state.late - lateTarget) * exp(-k)
         val adrenaline = adrenalineTarget + (state.adrenaline - adrenalineTarget) * exp(-1.0 / ADRENALINE_MINUTES)
-        return State(fast, carry, late, adrenaline)
+        return State(fast, carry, lateMinute(state.lateStages, u), adrenaline)
     }
 
     /** The pools after [minutes] minutes that count nothing. */
@@ -153,9 +175,46 @@ internal object ActivityCurve {
         if (minutes <= 0) return state
         val m = minutes.toDouble()
         return State(
-            state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), state.late * exp(-m / LATE_MINUTES),
+            state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), lateRest(state.lateStages, m),
             state.adrenaline * exp(-m / ADRENALINE_MINUTES)
         )
+    }
+
+    /**
+     * The late pool's [stages] after a minute at intensity [u]. The work fills the first stage at u (1 - late) /
+     * [LATE_DOSE_MINUTES] a minute, so that the stages' total saturates below 1; each stage passes on to the next, and the
+     * last one out of the pool, [LATE_STAGES] / [LATE_MEAN_MINUTES] of what it holds a minute. Exact for an even effort
+     * over the minute: the slope is linear in the stages, so the minute's change is the series t1 + t2 + t3 ..., t1 the
+     * slope at the minute's start and each further term the slope of the term before, without the constant inflow
+     * u / [LATE_DOSE_MINUTES], divided by its number.
+     */
+    private fun lateMinute(stages: List<Double>, u: Double): List<Double> {
+        val fill = u / LATE_DOSE_MINUTES
+        val rate = LATE_STAGES / LATE_MEAN_MINUTES
+        fun slope(v: DoubleArray): DoubleArray {
+            val total = v.sum()
+            return DoubleArray(LATE_STAGES) { i -> (if (i == 0) -fill * total else rate * v[i - 1]) - rate * v[i] }
+        }
+        val result = stages.toDoubleArray()
+        var term = slope(result).also { it[0] += fill }
+        for (n in 1..LATE_SERIES_TERMS) {
+            for (i in result.indices) result[i] += term[i]
+            term = slope(term).also { next -> for (i in next.indices) next[i] /= (n + 1).toDouble() }
+        }
+        return result.toList()
+    }
+
+    /**
+     * The late pool's [stages] after [minutes] that count nothing: what a stage holds has moved on n stages with the
+     * Poisson chance x^n / n! e^-x, x = [minutes] [LATE_STAGES] / [LATE_MEAN_MINUTES], and what moved on past the last
+     * stage is gone.
+     */
+    private fun lateRest(stages: List<Double>, minutes: Double): List<Double> {
+        val x = minutes * LATE_STAGES / LATE_MEAN_MINUTES
+        val movedOn = DoubleArray(LATE_STAGES)
+        movedOn[0] = exp(-x)
+        for (n in 1 until LATE_STAGES) movedOn[n] = movedOn[n - 1] * x / n
+        return List(LATE_STAGES) { j -> (0..j).sumOf { i -> stages[i] * movedOn[j - i] } }
     }
 
     /**
@@ -234,20 +293,25 @@ internal object ActivityCurve {
     private fun limited(value: Double, floor: Double): Double = max(floor, round(min(1.0, value) * 100.0) / 100.0)
 
     /** The pools and the minute they were last updated through, as kept in the preferences. */
-    fun encode(lastMinute: Long, state: State): String = "$lastMinute,${state.fast},${state.carry},${state.late},${state.adrenaline}"
+    fun encode(lastMinute: Long, state: State): String =
+        "$lastMinute,${state.fast},${state.carry},${state.lateStages.joinToString(",")},${state.adrenaline}"
 
     /**
-     * [encode]'s string back, or null if it is empty or malformed. A string from before the adrenaline share, without
-     * it, reads as no adrenaline.
+     * [encode]'s string back, or null if it is empty or malformed. A string from before the late pool's stages holds the
+     * late pool whole: it reads spread evenly over the stages, as long steady work leaves them, so that it fades at first
+     * about as fast as it did. One from before the adrenaline share, without it, reads as no adrenaline.
      */
     fun decode(stored: String): Pair<Long, State>? {
         val f = stored.split(',')
-        if (f.size != 4 && f.size != 5) return null
+        val staged = f.size == 4 + LATE_STAGES
+        if (f.size != 4 && f.size != 5 && !staged) return null
         val minute = f[0].toLongOrNull() ?: return null
         val values = f.drop(1).map { it.toDoubleOrNull() ?: return null }
         if (values.any { !(it >= 0.0) || it.isInfinite() }) return null
-        val adrenaline = values.getOrElse(3) { 0.0 }
-        if (adrenaline > 1.0) return null
-        return minute to State(values[0], values[1], values[2], adrenaline)
+        val lateStages = if (staged) values.subList(2, 2 + LATE_STAGES).toList() else List(LATE_STAGES) { values[2] / LATE_STAGES }
+        val adrenaline = if (staged) values[2 + LATE_STAGES] else values.getOrElse(3) { 0.0 }
+        // the late pool saturates below 1, and the uptake the liver makes up for is all of it at most
+        if (lateStages.sum() > 1.0 || adrenaline > 1.0) return null
+        return minute to State(values[0], values[1], lateStages, adrenaline)
     }
 }
