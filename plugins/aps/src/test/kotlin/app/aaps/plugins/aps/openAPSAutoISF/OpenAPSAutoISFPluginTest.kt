@@ -361,10 +361,10 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(entries.last().time).isEqualTo(now - fiveMinutes)
         // before the walk the basal ratio itself: inactivity's, which the ISF took too, and 1 where the monitor applied none
         for (e in entries.filter { it.time < walkStart }) assertThat(e.isfRatio).isEqualTo(if (e.time in inactivity) 1.3 else 1.0)
-        // from the walk on, while the basal rate took the activity's ratio, the curve's ISF ratio: that of a brisk walk at
-        // its end and still two hours on
+        // from the walk on, while the basal rate took the activity's ratio, the curve's ISF ratio: that of a brisk walk
+        // near its end, and two hours on a little less
         assertThat(entries.first { it.time == (walkBlock + 5) * fiveMinutes }.isfRatio).isEqualTo(0.87)
-        assertThat(entries.first { it.time == now - hour - fiveMinutes }.isfRatio).isEqualTo(0.87)
+        assertThat(entries.first { it.time == now - hour - fiveMinutes }.isfRatio).isEqualTo(0.88)
         // and 1 while the temp target set the ratio
         for (e in entries.filter { it.time >= now - hour }) assertThat(e.isfRatio).isEqualTo(1.0)
     }

@@ -1,6 +1,7 @@
 package app.aaps.plugins.aps.openAPSAutoISF
 
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
@@ -14,8 +15,16 @@ import kotlin.math.round
  *  - [State.carry]: what of that uptake lingers once the effort stops. It fills while you move and empties over 40
  *    minutes, so it is all but gone 2 hours after (the insulin-independent phase after exercise), and what is left
  *    after a bout grows with its length;
- *  - [State.late]: the raised insulin sensitivity of the hours after, which builds with the work done, saturates as
- *    the muscle's glycogen to replace runs out, and fades over 10 hours (Breton 2008, Dalla Man 2009).
+ *  - [State.late]: the raised insulin sensitivity of the hours after, which builds with the work done and saturates as
+ *    the muscle's glycogen to replace runs out (Breton 2008). It empties at a limited pace, as that glycogen is refilled:
+ *    at most 1 / [LATE_CLEAR_MINUTES] of its capacity a minute, at half that pace when it holds [LATE_HALF_PACE]. So it
+ *    falls by about the same amount every hour and then ends, and a bigger session lasts longer: of what 45 minutes at
+ *    intensity 1 leave, 86% is left 3 hours after, 56% after 8, 39% after 11, 6% after 17 and none after 20, while a
+ *    30-minute brisk walk is gone within 10 hours and 2 hours at intensity 1 within 35. Held at an insulin level,
+ *    adolescents with type 1 diabetes needed more glucose than on a day of rest for 11 hours after 45 minutes of moderate
+ *    exercise, falling steadily, and not significantly more from 13 hours after on (Davey 2013; in McMahon 2007, raised
+ *    again 6.5 to 11.5 hours after, and not later). A fade by a fixed share, as in Breton 2008 (a 10-hour time
+ *    constant), left every session's last 5% for 30 hours, a walk's as a long workout's.
  *
  * Every minute counts at its own pace, from more than [THRESHOLD_STEPS_PER_MINUTE] steps on: below that, stepping is
  * incidental or sporadic in Tudor-Locke's minute-by-minute cadence bands. Each minute's intensity is spread evenly over
@@ -24,7 +33,8 @@ import kotlin.math.round
  * each minute adds is the same.
  *
  * Every session pours into the same pools, so any number of sessions add up, each on top of what the earlier ones left;
- * the late pool's saturation makes each further session add less.
+ * the late pool's saturation makes each further session add less, and its limited pace makes a fuller pool take longer
+ * to empty: more activity never leaves less recovery, and two sessions can last longer than both alone added up.
  *
  * A workout marked by hand (the automation action "Start workout") counts each of its minutes at its intensity at least:
  * the step counter cannot see a gym session, a ride or a swim. Steps during it count only where they make a minute more
@@ -73,8 +83,18 @@ internal object ActivityCurve {
     /** At intensity 1 the late pool fills toward saturation with this time constant, minutes. */
     const val LATE_DOSE_MINUTES = 90.0
 
-    /** Time constant the late pool fades with, minutes. */
-    const val LATE_MINUTES = 600.0
+    /**
+     * The late pool empties at most 1 / LATE_CLEAR_MINUTES of its capacity a minute: at that pace all of it would take
+     * this long, minutes (44 hours). Fitted to the course of the glucose needed after 45 minutes of moderate exercise
+     * (Davey 2013); 45 minutes at intensity 1 fill the pool to 0.37.
+     */
+    const val LATE_CLEAR_MINUTES = 2640.0
+
+    /** The late pool empties at half its pace when it holds this much, so that its last traces fade out within the hour. */
+    const val LATE_HALF_PACE = 0.01
+
+    /** The Runge-Kutta steps a minute of the late pool is worked out in ([lateMinute]). */
+    private const val LATE_SUBSTEPS = 16
 
     /**
      * Glucose the working muscle takes up without insulin, mg/dL per hour per unit of the fast and carry-over pools, at
@@ -103,9 +123,9 @@ internal object ActivityCurve {
     const val ADRENALINE_MINUTES = 5.0
 
     /**
-     * The lowest ISF ratio, whatever the floor setting: insulin counts as at most twice as effective. The late pool's
-     * saturation keeps the recovery part above 1 / (1 + 0.93 lateWeight), 0.52 at recovery weight 1 even after the most
-     * intense effort without end, so it only holds with a higher recovery weight.
+     * The lowest ISF ratio, whatever the floor setting: insulin counts as at most twice as effective. The late pool
+     * saturates below 1, at 0.98 at the top intensity, so at recovery weight 1 the limit holds only after about 4.5 hours
+     * at the top intensity, and sooner with a higher recovery weight.
      */
     const val ISF_RATIO_FLOOR = 0.5
 
@@ -134,18 +154,15 @@ internal object ActivityCurve {
     }
 
     /**
-     * The pools after one minute at intensity [u], exact for an even effort over the minute, with the adrenaline share
-     * moving toward [adrenalineTarget] ([adrenalineShare] in a workout marked by hand, else 0).
+     * The pools after one minute at intensity [u], exact for an even effort over the minute (the late pool to within
+     * 1e-9), with the adrenaline share moving toward [adrenalineTarget] ([adrenalineShare] in a workout marked by hand,
+     * else 0).
      */
     fun step(state: State, u: Double, adrenalineTarget: Double = 0.0): State {
         val fast = u + (state.fast - u) * exp(-1.0 / FAST_MINUTES)
         val carry = u + (state.carry - u) * exp(-1.0 / CARRY_MINUTES)
-        // dLate/dt = u (1 - late) / LATE_DOSE_MINUTES - late / LATE_MINUTES
-        val k = u / LATE_DOSE_MINUTES + 1.0 / LATE_MINUTES
-        val lateTarget = u / LATE_DOSE_MINUTES / k
-        val late = lateTarget + (state.late - lateTarget) * exp(-k)
         val adrenaline = adrenalineTarget + (state.adrenaline - adrenalineTarget) * exp(-1.0 / ADRENALINE_MINUTES)
-        return State(fast, carry, late, adrenaline)
+        return State(fast, carry, lateMinute(state.late, u), adrenaline)
     }
 
     /** The pools after [minutes] minutes that count nothing. */
@@ -153,9 +170,52 @@ internal object ActivityCurve {
         if (minutes <= 0) return state
         val m = minutes.toDouble()
         return State(
-            state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), state.late * exp(-m / LATE_MINUTES),
+            state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), lateRest(state.late, m),
             state.adrenaline * exp(-m / ADRENALINE_MINUTES)
         )
+    }
+
+    /**
+     * How fast the late pool changes at intensity [u], per minute: the work fills it, u (1 - late) / [LATE_DOSE_MINUTES],
+     * and it empties at its limited pace, late / ([LATE_HALF_PACE] + late) / [LATE_CLEAR_MINUTES].
+     */
+    private fun lateSlope(late: Double, u: Double): Double =
+        u * (1.0 - late) / LATE_DOSE_MINUTES - late / (LATE_HALF_PACE + late) / LATE_CLEAR_MINUTES
+
+    /**
+     * The late pool after a minute at intensity [u], in [LATE_SUBSTEPS] Runge-Kutta steps: within 1e-9 of the exact
+     * minute, the error largest where the work fills an empty pool.
+     */
+    private fun lateMinute(late: Double, u: Double): Double {
+        val h = 1.0 / LATE_SUBSTEPS
+        var l = late
+        repeat(LATE_SUBSTEPS) {
+            val k1 = lateSlope(l, u)
+            val k2 = lateSlope(l + h / 2.0 * k1, u)
+            val k3 = lateSlope(l + h / 2.0 * k2, u)
+            val k4 = lateSlope(l + h * k3, u)
+            l += h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        }
+        return max(0.0, l)
+    }
+
+    /**
+     * The late pool after [minutes] that count nothing, exact: at its limited pace it takes ([late] - L + [LATE_HALF_PACE]
+     * ln([late] / L)) [LATE_CLEAR_MINUTES] minutes to fall from [late] to L. Solved for x = ln L by Newton's method from
+     * ln [late]: [LATE_HALF_PACE] x + e^x rises with x and bends upward, so from at or above the root every step comes
+     * closer to it without passing it.
+     */
+    private fun lateRest(late: Double, minutes: Double): Double {
+        if (!(late > 0.0)) return 0.0
+        val target = LATE_HALF_PACE * ln(late) + late - minutes / LATE_CLEAR_MINUTES
+        var x = ln(late)
+        repeat(100) {
+            val e = exp(x)
+            val step = (LATE_HALF_PACE * x + e - target) / (LATE_HALF_PACE + e)
+            x -= step
+            if (step < 1e-12) return exp(x)
+        }
+        return exp(x)
     }
 
     /**
