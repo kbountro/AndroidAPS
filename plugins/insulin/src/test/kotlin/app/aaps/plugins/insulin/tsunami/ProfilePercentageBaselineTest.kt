@@ -25,6 +25,7 @@ import app.aaps.core.objects.profile.ProfileSealed
 import com.google.common.truth.Truth.assertThat
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.core.Single
+import io.reactivex.rxjava3.subjects.PublishSubject
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
@@ -63,6 +64,25 @@ class ProfilePercentageBaselineTest {
         now: Long = start + 10 * hour,
         times: List<Long> = pastTimes
     ): List<TsunamiIobResult> {
+        val multipliers = mock<ActivityMultiplierHistory>()
+        whenever(multipliers.multiplierAt(any())).thenAnswer { invocation ->
+            if (invocation.getArgument<Long>(0) in switchStart until switchEnd) multiplier else 1.0
+        }
+        val engine = engine(percentageAt, tempBasals, multipliers, Observable.never(), now)
+        return times.map { engine.resultAt(it, 1.0) }
+    }
+
+    /**
+     * The engine with the profile at [percentageAt], [tempBasals], the activity monitor's record [multipliers] and [now],
+     * told of changes to the history by [historyChanged].
+     */
+    private fun engine(
+        percentageAt: (Long) -> Int,
+        tempBasals: List<TB>,
+        multipliers: ActivityMultiplierHistory,
+        historyChanged: Observable<EventNewHistoryData>,
+        now: Long
+    ): TsunamiIobEngineImpl {
         val preferences = mock<Preferences>()
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSpeedMultiplier)).thenReturn(1.0)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteStartSpeed)).thenReturn(0.31)
@@ -90,15 +110,10 @@ class ProfilePercentageBaselineTest {
         whenever(pump.isFakingTempsByExtendedBoluses).thenReturn(false)
         val activePlugin = mock<ActivePlugin>()
         whenever(activePlugin.activePump).thenReturn(pump)
-        val multipliers = mock<ActivityMultiplierHistory>()
-        whenever(multipliers.multiplierAt(any())).thenAnswer { invocation ->
-            if (invocation.getArgument<Long>(0) in switchStart until switchEnd) multiplier else 1.0
-        }
         val rxBus = mock<RxBus>()
-        whenever(rxBus.toObservable(EventNewHistoryData::class.java)).thenReturn(Observable.never())
+        whenever(rxBus.toObservable(EventNewHistoryData::class.java)).thenReturn(historyChanged)
         whenever(rxBus.toObservable(EventTherapyEventChange::class.java)).thenReturn(Observable.never())
-        val engine = TsunamiIobEngineImpl(preferences, persistenceLayer, profileFunction, dateUtil, activePlugin, multipliers, rxBus)
-        return times.map { engine.resultAt(it, 1.0) }
+        return TsunamiIobEngineImpl(preferences, persistenceLayer, profileFunction, dateUtil, activePlugin, multipliers, rxBus)
     }
 
     /**
@@ -211,5 +226,30 @@ class ProfilePercentageBaselineTest {
         val tempUnderTheMultiplier = run({ 100 }, tempOverTheSwitch(1.5), multiplier = 0.8)
         for (i in 48..120) assertSameResults(boost[i], tempUnderTheMultiplier[i])
         for (result in boost) assertSame(result.basalNetAutoTotal, result.basalNetTotal)
+    }
+
+    @Test
+    fun aReworkedActivityRecordCountsOnceTheHistoryIsMarkedChanged() {
+        // The activity monitor's record says 0.8 over the switch's hours on the 100% profile, delivered as is. A change
+        // to a weight of the activity curve or its floor works the record out again, here to 0.6
+        // (ActivityMultiplierHistory.replace), and marks the history changed (EventNewHistoryData).
+        var recorded = 0.8
+        val multipliers = object : ActivityMultiplierHistory {
+            override fun record(time: Long, multiplier: Double) {}
+            override fun multiplierAt(time: Long): Double = if (time in switchStart until switchEnd) recorded else 1.0
+            override fun replace(runs: List<Pair<Long, Double>>) {}
+        }
+        val historyChanged = PublishSubject.create<EventNewHistoryData>()
+        val engine = engine({ 100 }, emptyList(), multipliers, historyChanged, start + 10 * hour)
+        val at = switchEnd + hour
+        val before = engine.resultAt(at, 1.0)
+        recorded = 0.6
+        assertSameResults(engine.resultAt(at, 1.0), before)  // until then the engine keeps the results it worked out
+        historyChanged.onNext(EventNewHistoryData(switchStart, false))
+        // then they are the new record's: the profile basal delivered over a lower baseline, more of it on board
+        val after = engine.resultAt(at, 1.0)
+        assertSameResults(after, run({ 100 }, multiplier = 0.6, times = listOf(at)).single())
+        assertThat(after.basalNetTotal.iob).isGreaterThan(before.basalNetTotal.iob)
+        assertThat(before.basalNetTotal.iob).isGreaterThan(0.0)
     }
 }

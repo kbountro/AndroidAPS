@@ -111,6 +111,47 @@ class ActivityMultiplierHistoryImplTest : TestBase() {
     }
 
     @Test
+    fun aReplacementTakesOverFromItsFirstRunAndWhatIsBeforeStays() {
+        val h = history()
+        h.record(t0, 0.7)
+        h.record(t0 + 5 * min, 0.7)
+        h.record(t0 + 10 * min, 0.6)
+        h.record(t0 + 15 * min, 0.6)
+        h.record(t0 + 20 * min, 1.0)
+        h.record(t0 + 25 * min, 1.2)
+        // the runs from t0 + 7 minutes on, worked out again
+        h.replace(listOf(t0 + 7 * min to 0.8, t0 + 12 * min to 0.8, t0 + 17 * min to 1.0, t0 + 22 * min to 0.9))
+        assertThat(h.multiplierAt(t0 + 6 * min)).isEqualTo(0.7)     // as recorded, up to the first new run
+        assertThat(h.multiplierAt(t0 + 7 * min)).isEqualTo(0.8)
+        assertThat(h.multiplierAt(t0 + 16 * min)).isEqualTo(0.8)
+        assertThat(h.multiplierAt(t0 + 17 * min)).isEqualTo(1.0)
+        assertThat(h.multiplierAt(t0 + 22 * min)).isEqualTo(0.9)
+        assertThat(h.multiplierAt(t0 + 26 * min)).isEqualTo(0.9)    // the inactivity recorded then is gone
+        assertThat(h.multiplierAt(t0 + 52 * min)).isEqualTo(1.0)    // 30 minutes after the last run, as for any
+        // all of it survives a restart, and the loop carries on where the replacement ends
+        val restarted = history()
+        assertThat(restarted.multiplierAt(t0 + 6 * min)).isEqualTo(0.7)
+        assertThat(restarted.multiplierAt(t0 + 10 * min)).isEqualTo(0.8)
+        restarted.record(t0 + 27 * min, 0.9)
+        assertThat(restarted.multiplierAt(t0 + 55 * min)).isEqualTo(0.9)
+    }
+
+    @Test
+    fun aReplacementCutsAStretchStillHoldingAtItsFirstRun() {
+        val h = history()
+        for (i in 0..6) h.record(t0 + i * 5 * min, 0.7)            // 0.7 from t0, still applied at t0 + 30 minutes
+        h.replace(listOf(t0 + 12 * min to 1.0, t0 + 17 * min to 0.95))
+        assertThat(h.multiplierAt(t0 + 11 * min)).isEqualTo(0.7)
+        assertThat(h.multiplierAt(t0 + 12 * min)).isEqualTo(1.0)
+        assertThat(h.multiplierAt(t0 + 17 * min)).isEqualTo(0.95)
+        assertThat(h.multiplierAt(t0 + 32 * min)).isEqualTo(0.95)
+        assertThat(history().multiplierAt(t0 + 11 * min)).isEqualTo(0.7) // the cut stretch reads back after a restart
+        // nothing to replace with: as it was
+        h.replace(emptyList())
+        assertThat(h.multiplierAt(t0 + 17 * min)).isEqualTo(0.95)
+    }
+
+    @Test
     fun dropsStretchesOlderThanTwoDays() {
         val h = history()
         h.record(t0, 0.7)

@@ -488,7 +488,8 @@ class PrepareIobAutosensGraphDataWorker(
         // ACTIVITY CURVE (AutoISF): the ratios the activity monitor had the loop apply, 1 where it applied none. Thick, the
         // basal ratio, every 5 minutes up to now, from the loop's own record of it (ActivityMultiplierHistory, two days); over
         // it the ISF ratio, which iobTH takes too, as each loop run recorded it (ActivityCurveHistory, two days, worked out
-        // from the stored step counts before the first run of the version that keeps it)
+        // from the stored step counts before the first run of the version that keeps it). Both are worked out again when a
+        // weight of the activity curve or its floor changes.
         val activityBasalArray: MutableList<ScaledDataPoint> = ArrayList()
         val activityIsfArray: MutableList<ScaledDataPoint> = ArrayList()
         data.overviewData.maxActivityCurveValueFound = 1.0

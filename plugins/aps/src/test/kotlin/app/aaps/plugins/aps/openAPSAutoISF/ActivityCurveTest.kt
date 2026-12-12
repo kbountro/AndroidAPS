@@ -312,6 +312,27 @@ class ActivityCurveTest {
     }
 
     @Test
+    fun theMonitorSetsTheCurvesRatiosWhileEitherIsBelowOneAndItsOwnOtherwise() {
+        val settings = ActivityCurve.Settings(1.0, 1.0, 0.5)
+        // the end of a brisk 30-minute walk: the basal ratio at the floor, the ISF ratio 0.97
+        val walked = run(minutes(110, 30) + minutes(0, 10))[29]
+        // the curve's, whatever the monitor sets without it
+        assertThat(ActivityCurve.applied(walked, basalGlucose, 1.3, settings)).isEqualTo(0.5 to 0.97)
+        assertThat(ActivityCurve.applied(walked, basalGlucose, 1.0, settings)).isEqualTo(0.5 to 0.97)
+        // with the floor at 1 the basal ratio stays at 1 while the ISF ratio follows the recovery: still the curve's
+        assertThat(ActivityCurve.applied(walked, basalGlucose, 1.3, settings.copy(floor = 1.0))).isEqualTo(1.0 to 0.97)
+        // with both weights at 0, or no activity, the curve gives nothing: the monitor's own ratio, inactivity's or 1, for both
+        assertThat(ActivityCurve.applied(walked, basalGlucose, 1.3, ActivityCurve.Settings(0.0, 0.0, 0.5))).isEqualTo(1.3 to 1.3)
+        assertThat(ActivityCurve.applied(State(), basalGlucose, 1.15, settings)).isEqualTo(1.15 to 1.15)
+        assertThat(ActivityCurve.applied(State(), basalGlucose, 1.0, settings)).isEqualTo(1.0 to 1.0)
+        // a monitor that sets none, switched off or overridden by a temp target: 1 and 1
+        assertThat(ActivityCurve.applied(walked, basalGlucose, null, settings)).isEqualTo(1.0 to 1.0)
+        // the settings are held to their ranges
+        assertThat(ActivityCurve.Settings(3.0, 7.0, 0.1).limited()).isEqualTo(ActivityCurve.Settings(2.0, 5.0, 0.2))
+        assertThat(ActivityCurve.Settings(-1.0, -1.0, 1.5).limited()).isEqualTo(ActivityCurve.Settings(0.0, 0.0, 1.0))
+    }
+
+    @Test
     fun aWorkoutMarkedByHandCountsAsStepsAtItsIntensityWould() {
         // 45 minutes marked at intensity 1 with no steps, against 45 minutes at 130 steps/min, which is intensity 1
         val walked = run(minutes(130, 45) + minutes(0, 300))

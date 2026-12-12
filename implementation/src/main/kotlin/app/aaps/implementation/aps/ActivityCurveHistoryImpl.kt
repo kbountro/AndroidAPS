@@ -70,6 +70,33 @@ class ActivityCurveHistoryImpl @Inject constructor(
         }
     }
 
+    override fun replace(entries: List<Entry>) {
+        val from = entries.firstOrNull()?.time ?: return
+        synchronized(lock) {
+            val list = loadedLocked()
+            pending?.let { closeLocked(list, it) }
+            pending = null
+            val cut = list.indexOfFirst { it.time >= from }
+            if (cut >= 0) {
+                val kept = list.getOrNull(cut - 1)
+                val removed = list[cut]
+                list.subList(cut, list.size).clear()
+                // a stretch of one ratio across the first new entry holds up to it
+                if (kept != null && sameValues(kept, removed) && kept.time < from - 1) list.add(Entry(from - 1, kept.isfRatio))
+            }
+            // the entries as the loop would have recorded them: the last of each 5 minutes, the latest one still open
+            var last: Entry? = null
+            for (e in entries) {
+                if (!valid(e.isfRatio) || (last != null && e.time <= last.time)) continue
+                if (last != null && e.time / SLOT_MS != last.time / SLOT_MS) closeLocked(list, last)
+                last = Entry(e.time, rounded(e.isfRatio))
+            }
+            pending = last
+            (last ?: list.lastOrNull())?.let { pruneLocked(list, it.time) }
+            persistLocked(list)
+        }
+    }
+
     override fun entries(from: Long, to: Long): List<Entry> = synchronized(lock) {
         val all = loadedLocked() + listOfNotNull(pending)
         val first = all.indexOfLast { it.time < from }.coerceAtLeast(0)

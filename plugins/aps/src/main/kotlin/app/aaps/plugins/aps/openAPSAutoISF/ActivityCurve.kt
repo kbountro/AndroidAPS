@@ -314,6 +314,27 @@ internal object ActivityCurve {
     /** The ISF ratio, which iobTH takes too: the recovery part only, not below [ISF_RATIO_FLOOR]; see the class description. */
     fun isfRatio(state: State, lateWeight: Double): Double = limited(recoveryPart(state, lateWeight), ISF_RATIO_FLOOR)
 
+    /**
+     * The basal and ISF ratios the activity monitor sets from [state]: the curve's, [ratio] and [isfRatio], while either
+     * is below 1, and otherwise [otherwise] for both, the ratio it sets without the curve (inactivity's, or 1). 1 and 1
+     * when [otherwise] is null: the monitor sets none (switched off, or a temp target sets the ratio instead). The loop
+     * decides with it on every run, and the recorded runs are worked out again with it when a weight or the floor changes
+     * (ActivityCurveRuns), so that both give the same.
+     */
+    fun applied(state: State, basalGlucose: Double, otherwise: Double?, settings: Settings): Pair<Double, Double> {
+        if (otherwise == null) return 1.0 to 1.0
+        val basal = ratio(state, settings.fastWeight, settings.lateWeight, settings.floor, basalGlucose)
+        val isf = isfRatio(state, settings.lateWeight)
+        return if (basal < 1.0 || isf < 1.0) basal to isf else otherwise to otherwise
+    }
+
+    /** The curve's settings: the effort (fast) weight, 0 to 2, the recovery (late) weight, 0 to 5, and the floor, 0.2 to 1. */
+    data class Settings(val fastWeight: Double, val lateWeight: Double, val floor: Double) {
+
+        /** The same settings held to their ranges. */
+        fun limited(): Settings = Settings(fastWeight.coerceIn(0.0, 2.0), lateWeight.coerceIn(0.0, 5.0), floor.coerceIn(0.2, 1.0))
+    }
+
     /** [value] rounded to 0.01, at most 1 and not below [floor]. */
     private fun limited(value: Double, floor: Double): Double = max(floor, round(min(1.0, value) * 100.0) / 100.0)
 

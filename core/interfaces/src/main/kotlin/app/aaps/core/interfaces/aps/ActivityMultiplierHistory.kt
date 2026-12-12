@@ -5,7 +5,8 @@ package app.aaps.core.interfaces.aps
  * (below 1) or inactivity (above 1), the loop's profile basal is the profile rate times it. Each loop run records the
  * multiplier it applied, and the insulin engine keeps using it afterwards for those minutes' profile baseline, the
  * profile basal times the multiplier: the basal the loop delivered is counted against it, whatever the loop chose to
- * deliver.
+ * deliver. When a weight of the activity curve or its floor changes, the record is worked out again with the new values
+ * ([replace]).
  */
 interface ActivityMultiplierHistory {
 
@@ -17,4 +18,11 @@ interface ActivityMultiplierHistory {
 
     /** The multiplier the activity monitor had the loop apply to the profile basal rate at [time], 1.0 if none. */
     fun multiplierAt(time: Long): Double
+
+    /**
+     * Replaces what is recorded from the first of [runs] on with [runs]: loop runs, oldest first, as (time, multiplier),
+     * with the multiplier each would have applied, as when the activity curve's settings change. What is recorded
+     * before then holds up to then.
+     */
+    fun replace(runs: List<Pair<Long, Double>>)
 }

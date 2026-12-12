@@ -484,7 +484,9 @@ and after it; a 20-minute zero temp inside it leaves the 0.7 U/h it withheld for
 (-0.24 U); a loop that delivered the plain profile rate anyway shows the 0.3 U/h above the lowered
 profile basal as insulin on board (+0.30 U). The future minutes of the IOB arrays and of the zero-temp
 projection keep the plain profile rate. This acts in the Traffic Jam engine only; the stock calculator
-used by the other insulin models is unchanged.
+used by the other insulin models is unchanged. When a weight of the activity curve or its floor changes,
+the record is worked out again with the new values (see
+[A changed weight or floor reworks the last two days](#a-changed-weight-or-floor-reworks-the-last-two-days)).
 
 ## The activity curve
 
@@ -715,13 +717,41 @@ watch's 5-minute counts, each spread evenly over its minutes and run through the
 current recovery weight and floor, after a day of counts before it to fill the pools; elsewhere it is
 the basal ratio itself. So after an update or a new install the graph shows the last two days at once;
 spread evenly, stop and go comes out lower there than in the loop's own record, and what the loop
-recorded is never replaced. The entries of the versions that kept the two parts instead are dropped and
-worked out again this way. The graph runs from 0 to 0.2 above
+recorded is not replaced, unless a weight or the floor changes (below). The entries of the versions
+that kept the two parts instead are dropped and worked out again this way. The graph runs from 0 to 0.2 above
 its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
 top edge. Adding the graph keeps the graph menu's earlier choices: a new graph type now starts off
 instead of resetting them. The other lower graphs' labels name their lines in their colours too,
 except deviations and the deviation slope, which are drawn in several colours and keep the plain text
 colour.
+
+### A changed weight or floor reworks the last two days
+
+The weights and the floor only turn the curve's pools into ratios; the pools follow the steps (and the
+workouts marked by hand) alone. So each loop run also keeps what the curve gave it (`ActivityCurveRuns`,
+in the preferences for two days, at most one run per 5 minutes, the last): the pools, what the basal
+rate cleared then (basal x ISF, for the effort part), and the ratio the monitor set where the curve gave
+none (inactivity's, or 1), or that it set none at all (switched off, or a temp target set the ratio
+instead). When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
+two days (`ActivityMultiplierHistory`, which the IOB counts the delivered basal against) and the ISF
+ratios (the graph's) are worked out again from those runs with the new values, as the loop would have
+set them, by the same rule the loop decides with. Then the insulin on board and all that is worked out
+from it (autosens, carbs on board, the graphs) are calculated again from the first of those runs, a
+few seconds after the change. So the Physical activity graph shows the two days as the new values would
+have had them, and the basal held back over them counts against the new ratios: a higher weight or a
+lower floor counts more of the basal delivered then as insulin on board (the body needed less of it), a
+lower weight or a higher floor less. What the loop decided then stays as it was; only how it is counted
+now changes. The worked-out ratios change every 5 minutes, at the runs kept, where the loop's own record
+changes with every run.
+
+For the time before this version recorded its first run, the runs are worked out once per app start
+from the stored step counts, as the graph's ISF ratio is (above): spread evenly over each 5 minutes,
+which counts stop and go lower than the loop's own minutes, and without the workouts marked by hand.
+What the monitor set beside the curve then comes from what the loop recorded: where it applied
+activity's ratio, 1; where it applied inactivity's, that; where it applied none, none if the monitor is
+switched off now or a temp target that switches it off (above 99 mg/dL) or sets the ratio (below 99, if
+a low temp target lowers the sensitivity) was in force then, and 1 otherwise. So a change right after
+the update reworks the whole two days as well.
 
 ### Basal held back is not given back
 

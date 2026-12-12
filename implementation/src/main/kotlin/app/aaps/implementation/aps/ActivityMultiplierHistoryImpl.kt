@@ -47,29 +47,58 @@ class ActivityMultiplierHistoryImpl @Inject constructor(
     @Volatile private var spans: Array<Span>? = null
 
     override fun record(time: Long, multiplier: Double) {
-        val applied = !multiplier.isNaN() && multiplier != 1.0
         synchronized(lock) {
             val list = loadedLocked()
-            val last = list.lastOrNull()
-            val open = last != null && last.closedAt == OPEN
-            if (last != null && time < (if (open) last.lastRun else last.closedAt)) return // older than what is recorded
-            if (applied) {
-                val m = multiplier.coerceAtLeast(0.0)
-                if (open && last.multiplier == m && time - last.lastRun < HOLD_MS) last.lastRun = time
-                else {
-                    if (open) last.closedAt = time
-                    list.add(Stretch(time, time, OPEN, m))
-                }
-            } else {
-                if (!open) return
-                last.closedAt = time
-            }
+            if (!recordLocked(list, time, multiplier)) return
             list.removeAll { it.end < time - KEEP_MS }
-            publishLocked(list)
-            preferences.put(StringNonKey.ActivityMultiplierHistory, list.joinToString(";") {
-                "${it.start},${it.lastRun},${if (it.closedAt == OPEN) -1 else it.closedAt},${it.multiplier}"
-            })
+            saveLocked(list)
         }
+    }
+
+    override fun replace(runs: List<Pair<Long, Double>>) {
+        val from = runs.firstOrNull()?.first ?: return
+        synchronized(lock) {
+            val list = loadedLocked()
+            list.removeAll { it.start >= from }
+            // the stretch the first run falls in holds up to it
+            list.lastOrNull()?.let {
+                if (it.lastRun > from) it.lastRun = from
+                if (it.closedAt > from) it.closedAt = from
+            }
+            for ((time, multiplier) in runs) recordLocked(list, time, multiplier)
+            list.removeAll { it.end < runs.last().first - KEEP_MS }
+            saveLocked(list)
+        }
+    }
+
+    /**
+     * Adds the loop run at [time], which applied [multiplier], to [list]. False if that changes nothing: the run is older
+     * than what is recorded, or applied none while none holds.
+     */
+    private fun recordLocked(list: MutableList<Stretch>, time: Long, multiplier: Double): Boolean {
+        val applied = !multiplier.isNaN() && multiplier != 1.0
+        val last = list.lastOrNull()
+        val open = last != null && last.closedAt == OPEN
+        if (last != null && time < (if (open) last.lastRun else last.closedAt)) return false // older than what is recorded
+        if (applied) {
+            val m = multiplier.coerceAtLeast(0.0)
+            if (open && last.multiplier == m && time - last.lastRun < HOLD_MS) last.lastRun = time
+            else {
+                if (open) last.closedAt = time
+                list.add(Stretch(time, time, OPEN, m))
+            }
+        } else {
+            if (!open) return false
+            last.closedAt = time
+        }
+        return true
+    }
+
+    private fun saveLocked(list: List<Stretch>) {
+        publishLocked(list)
+        preferences.put(StringNonKey.ActivityMultiplierHistory, list.joinToString(";") {
+            "${it.start},${it.lastRun},${if (it.closedAt == OPEN) -1 else it.closedAt},${it.multiplier}"
+        })
     }
 
     override fun multiplierAt(time: Long): Double {

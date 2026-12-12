@@ -27,4 +27,10 @@ interface ActivityCurveHistory {
 
     /** The entries from [from] to [to], oldest first, with the last one before [from] so that the line reaches it. */
     fun entries(from: Long, to: Long): List<Entry>
+
+    /**
+     * Replaces the entries from the first of [entries] on with [entries], oldest first, worked out again, as when the
+     * activity curve's settings change. What is recorded before then stays.
+     */
+    fun replace(entries: List<Entry>)
 }

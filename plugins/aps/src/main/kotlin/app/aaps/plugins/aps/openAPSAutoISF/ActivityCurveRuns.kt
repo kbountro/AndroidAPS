@@ -1,0 +1,120 @@
+package app.aaps.plugins.aps.openAPSAutoISF
+
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.keys.StringNonKey
+import app.aaps.core.keys.interfaces.Preferences
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+/**
+ * What the activity curve gave the loop runs of the last two days, so that their ratios can be worked out again with
+ * other settings ([ActivityCurve.applied]). The pools do not depend on the weights or the floor, which only turn them into
+ * ratios: when one of these changes, the basal ratios the insulin engine counts the delivered basal against
+ * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory) are worked out
+ * again from these runs. At most one run per 5 minutes, the last, for two days and the run before them, as long as the
+ * ratio histories keep theirs; kept in the preferences, so that they survive a restart.
+ */
+internal class ActivityCurveRuns(private val preferences: Preferences) {
+
+    /**
+     * A loop run at [time]: the curve's [pools]; [basalGlucose], what the profile's basal rate cleared then (mg/dL per
+     * hour, for the effort part); and [otherwise], the ratio the activity monitor set then where the curve gave none
+     * (inactivity's, or 1), null if it set none at all (switched off, or a temp target set the ratio instead).
+     */
+    data class Run(val time: Long, val pools: ActivityCurve.State, val basalGlucose: Double, val otherwise: Double?)
+
+    companion object {
+
+        /** At most one run per 5 minutes: a later run in the same 5 minutes takes the place of the earlier one. */
+        const val SLOT_MS = 5 * 60 * 1000L
+
+        /** Two days, as long as the ratio histories keep theirs. */
+        const val KEEP_MS = ActivityCurveHistory.KEEP_MS
+    }
+
+    private val lock = Any()
+    private var loaded: MutableList<Run>? = null
+
+    /** Records [run], the latest loop run. One older than the last recorded is left out. */
+    fun record(run: Run) {
+        if (!valid(run)) return
+        synchronized(lock) {
+            val list = loadedLocked()
+            val last = list.lastOrNull()
+            if (last != null && run.time < last.time) return
+            if (last != null && run.time / SLOT_MS == last.time / SLOT_MS) list[list.size - 1] = run else list.add(run)
+            pruneLocked(list, run.time)
+            persistLocked(list)
+        }
+    }
+
+    /**
+     * Adds [runs], oldest first, worked out for the time before the first run recorded: those from then on are left out,
+     * so that what the loop recorded always stays.
+     */
+    fun addEarlier(runs: List<Run>) {
+        synchronized(lock) {
+            val list = loadedLocked()
+            val first = list.firstOrNull()?.time ?: Long.MAX_VALUE
+            val earlier = ArrayList<Run>()
+            for (run in runs) {
+                if (run.time >= first) break
+                if (!valid(run) || (earlier.isNotEmpty() && run.time <= earlier.last().time)) continue
+                if (earlier.isNotEmpty() && run.time / SLOT_MS == earlier.last().time / SLOT_MS) earlier[earlier.size - 1] = run
+                else earlier.add(run)
+            }
+            if (earlier.isEmpty()) return
+            list.addAll(0, earlier)
+            pruneLocked(list, list.last().time)
+            persistLocked(list)
+        }
+    }
+
+    /** The runs, oldest first. */
+    fun runs(): List<Run> = synchronized(lock) { ArrayList(loadedLocked()) }
+
+    /** The time of the first run, null if there is none. */
+    fun firstTime(): Long? = synchronized(lock) { loadedLocked().firstOrNull()?.time }
+
+    private fun valid(run: Run): Boolean {
+        val p = run.pools
+        return listOf(p.fast, p.carry, p.late, p.adrenaline, run.basalGlucose).all { it >= 0.0 && !it.isInfinite() } &&
+            p.adrenaline <= 1.0 && (run.otherwise == null || (run.otherwise > 0.0 && !run.otherwise.isInfinite()))
+    }
+
+    /** Drops what is older than [KEEP_MS] before [time], keeping the last run before it, where the histories start. */
+    private fun pruneLocked(list: MutableList<Run>, time: Long) {
+        val cut = list.indexOfLast { it.time < time - KEEP_MS }
+        if (cut > 0) list.subList(0, cut).clear()
+    }
+
+    private fun persistLocked(list: List<Run>) =
+        preferences.put(StringNonKey.ActivityCurveRuns, list.joinToString(";") { encode(it) })
+
+    /** time,fast,carry,late,adrenaline,basalGlucose,otherwise: the pools to a millionth, otherwise empty when null. */
+    private fun encode(run: Run): String = with(run) {
+        "$time,${plain(pools.fast, 6)},${plain(pools.carry, 6)},${plain(pools.late, 6)},${plain(pools.adrenaline, 6)}," +
+            "${plain(basalGlucose, 3)},${otherwise?.let { plain(it, 4) } ?: ""}"
+    }
+
+    private fun plain(value: Double, decimals: Int): String =
+        BigDecimal(value).setScale(decimals, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+
+    private fun loadedLocked(): MutableList<Run> {
+        loaded?.let { return it }
+        val list = ArrayList<Run>()
+        for (item in preferences.get(StringNonKey.ActivityCurveRuns).split(';')) {
+            val f = item.split(',')
+            if (f.size != 7) continue
+            val time = f[0].toLongOrNull() ?: continue
+            val values = f.subList(1, 6).map { it.toDoubleOrNull() }
+            if (values.any { it == null }) continue
+            val otherwise = if (f[6].isEmpty()) null else f[6].toDoubleOrNull() ?: continue
+            val run = Run(time, ActivityCurve.State(values[0]!!, values[1]!!, values[2]!!, values[3]!!), values[4]!!, otherwise)
+            if (!valid(run) || (list.isNotEmpty() && time <= list.last().time)) continue // keep them in order
+            list.add(run)
+        }
+        loaded = list
+        return list
+    }
+}

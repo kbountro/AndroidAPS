@@ -54,8 +54,11 @@ import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.profiling.Profiler
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAPSCalculationFinished
+import app.aaps.core.interfaces.rx.events.EventNewHistoryData
+import app.aaps.core.interfaces.rx.events.EventPreferenceChange
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
@@ -146,6 +149,17 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     @Inject lateinit var activityCurveHistory: ActivityCurveHistory
     @Inject lateinit var context: Context
+    @Inject lateinit var aapsSchedulers: AapsSchedulers
+
+    /** What the activity curve gave each loop run, to work the ratio histories out again when its settings change. */
+    internal val activityCurveRuns = ActivityCurveRuns(preferences)
+
+    /** Held while a loop run records its activity ratios and while they are worked out again, so that neither cuts into the other. */
+    private val activityHistoryLock = Any()
+
+    /** What the activity curve gave the latest activity monitor run ([activityMonitor]), for the loop run to record. */
+    @Volatile internal var lastCurveRun: ActivityCurveRuns.Run? = null
+        private set
 
     // last values
     override var lastAPSRun: Long = 0
@@ -200,14 +214,25 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     /** The watch's steps per minute, kept for the activity curve while this plugin runs. */
     private val watchStepsDisposable = CompositeDisposable()
 
-    /** Whether this app start has filled in the graph's history of the ISF ratio ([backfillIsfRatios]). */
-    private var isfRatiosBackfilled = false
+    /** Whether this app start has filled in the activity histories' first two days ([backfillActivityHistory]). */
+    private var activityHistoryBackfilled = false
+
+    /** The activity curve's settings, watched while this plugin runs. */
+    private val activitySettingsDisposable = CompositeDisposable()
 
     override fun onStart() {
         super.onStart()
         watchStepsDisposable += rxBus
             .toObservable(EventData.ActionStepsRate::class.java)
             .subscribe({ StepService.recordWatchMinutes(it.lastMinute, it.minuteSteps) }, { aapsLogger.error(LTag.APS, "Watch steps", it) })
+        // A weight or the floor changed: the last two days of activity ratios, and the insulin on board, follow it
+        activitySettingsDisposable += rxBus
+            .toObservable(EventPreferenceChange::class.java)
+            .observeOn(aapsSchedulers.io)
+            .subscribe({
+                           if (it.isChanged(DoubleKey.ActivityFastWeight.key) || it.isChanged(DoubleKey.ActivityLateWeight.key) ||
+                               it.isChanged(DoubleKey.ActivityFloor.key)) recomputeActivityHistory()
+                       }, { aapsLogger.error(LTag.APS, "Activity curve settings", it) })
         var count = 0
         val apsResults = persistenceLayer.getApsResults(dateUtil.now() - T.days(1).msecs(), dateUtil.now())
         apsResults.forEach {
@@ -223,6 +248,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     override fun onStop() {
         watchStepsDisposable.clear()
+        activitySettingsDisposable.clear()
         super.onStop()
     }
 
@@ -585,9 +611,13 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             (((oapsProfile.exercise_mode || oapsProfile.high_temptarget_raises_sensitivity) && ttTarget > normalTarget) ||
                 (oapsProfile.low_temptarget_lowers_sensitivity && ttTarget < normalTarget))
         val activityApplied = (stepActivityDetected || stepInactivityDetected) && !tempTargetSetsRatio
-        activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
-        // and, for the Physical activity graph, which draws the basal ratio from that record, the ratio the ISF and iobTH took
-        activityCurveHistory.record(now, if (activityApplied) activityIsfRatio else 1.0)
+        synchronized(activityHistoryLock) {
+            // and what the activity curve gave, so that both can be worked out again when its settings change
+            lastCurveRun?.let { activityCurveRuns.record(it.copy(time = now, otherwise = if (tempTargetSetsRatio) null else it.otherwise)) }
+            activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
+            // and, for the Physical activity graph, which draws the basal ratio from that record, the ratio the ISF and iobTH took
+            activityCurveHistory.record(now, if (activityApplied) activityIsfRatio else 1.0)
+        }
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
         disposable += persistenceLayer.insertOrUpdateAutoIsfValues(autoIsfValues).subscribe()
@@ -726,17 +756,18 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val workoutMinutes = workout?.let { StepService.minuteAt(it.start) until StepService.minuteAt(it.end) } ?: LongRange.EMPTY
         val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, workoutMinutes, workout?.intensity ?: 0.0)
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
-        val activityEffortWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
-        val activityRecoveryWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 5.0)
-        val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
+        val settings = activitySettings()
+        val activityEffortWeight = settings.fastWeight
+        val activityRecoveryWeight = settings.lateWeight
+        val activityFloor = settings.floor
         val basalGlucose = basalGlucoseAt(dateUtil.now())
         val curveRatio = ActivityCurve.ratio(pools, activityEffortWeight, activityRecoveryWeight, activityFloor, basalGlucose)
         val curveIsfRatio = ActivityCurve.isfRatio(pools, activityRecoveryWeight)
         val curveEffortPart = ActivityCurve.effortPart(pools, activityEffortWeight, basalGlucose)
         val curveRecoveryPart = ActivityCurve.recoveryPart(pools, activityRecoveryWeight)
-        if (!isfRatiosBackfilled) {
-            isfRatiosBackfilled = true
-            backfillIsfRatios(dateUtil.now(), activityRecoveryWeight)
+        if (!activityHistoryBackfilled) {
+            activityHistoryBackfilled = true
+            backfillActivityHistory(dateUtil.now(), settings)
         }
         val lastFiveMinutes = StepService.completedMinutesAfter(horizon - 6, fromWatch).filter { it.first < horizon }.sumOf { it.second }
         val stepsLog = if (fromWatch) "watch $lastFiveMinutes steps in the last 5 min" else when (StepService.sensing) {
@@ -758,8 +789,6 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val time_since_start = (dateUtil.now() - lastAppStart).milliseconds.inWholeMinutes
         val activityDetection = preferences.get(BooleanKey.ApsActivityDetection)
         val inactivity_scale_factor = preferences.get(DoubleKey.InactivityScaleFactor)          // profile.inactivity_scale_factor;
-        var activityRatio = 1.0
-        var activityIsfRatio = 1.0
         val ignore_inactivity_overnight = preferences.get(BooleanKey.ActivityMonitorOvernight)  // profile.ignore_inactivity_overnight;
         val inactivity_idle_start =  preferences.get(IntKey.ActivityMonitorIdleStart)           // profile.inactivity_idle_start;
         val inactivity_idle_end = preferences.get(IntKey.ActivityMonitorIdleEnd)                // profile.inactivity_idle_end;
@@ -773,43 +802,41 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         }
         aapsLogger.debug(LTag.APS, "State json for got up query: {\"query_got_up\":\"${automationStateService.getState("query_got_up")}\"}")
 
-        if ( !activityDetection ) {
-            consoleLog.add("Activity monitor disabled in settings$curveLog")
-        } else if ( isTempTarget && target_bg > 99 ) {
-            consoleLog.add("Activity monitor disabled: tempTarget above 99$curveLog")
-        } else if ( curveRatio < 1.0 || curveIsfRatio < 1.0 ) {
-            // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately. The
-            // basal rate takes the whole ratio, the ISF and iobTH only its recovery part (ActivityCurve); with the floor
-            // set to 1 the basal ratio stays at 1 while the ISF ratio follows the recovery.
-            activityRatio = curveRatio
-            activityIsfRatio = curveIsfRatio
-            consoleLog.add("Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog")
-        } else if ( !phoneMoved ) {
+        // What the monitor sets where the curve gives nothing: inactivity's ratio, or 1, and why
+        val (otherwiseRatio, otherwiseLog) = when {
             // A phone lying still reads as inactivity: no inactivity detection then.
-            consoleLog.add("Activity monitor disabled inactivity detection: Phone seems not to be carried for the last 15m$curveLog")
-        } else {
-            if ( time_since_start < 60 && recentSteps60Minutes <= 200 ) {
-                consoleLog.add("Activity monitor initialising for ${60 - time_since_start} more minutes: inactivity detection disabled")
-            } else if ( useSleepState && recentSteps60Minutes <= 200) {
-                consoleLog.add("Activity monitor disabled inactivity detection: sleeping state")
-            } else if ( (( inactivity_idle_start>inactivity_idle_end && ( now>=inactivity_idle_start || now<inactivity_idle_end ) )  // includes midnight
-                || ( now>=inactivity_idle_start && now<inactivity_idle_end)  )                                                       // excludes midnight
-                && recentSteps60Minutes <= 200 && ignore_inactivity_overnight && !existSleepState) {
-                consoleLog.add("Activity monitor disabled inactivity detection: sleeping hours")
-            } else if ( bg < target_bg && recentSteps60Minutes <= 200 ) {
-                consoleLog.add("Activity monitor disabled inactivity detection: bg < target")
-            } else if ( recentSteps60Minutes < 50 ) {
-                activityRatio = 1 + 0.2 * inactivity_scale_factor
-                activityIsfRatio = activityRatio
-                consoleLog.add("Activity monitor detected inactivity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio")
-            } else if ( recentSteps60Minutes <= 200 ) {
-                activityRatio = 1 + 0.1 * inactivity_scale_factor
-                activityIsfRatio = activityRatio
-                consoleLog.add("Activity monitor detected partial inactivity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio")
-            } else {
-                consoleLog.add("Activity monitor detected neutral state")
-            }
+            !phoneMoved                                              ->
+                1.0 to "Activity monitor disabled inactivity detection: Phone seems not to be carried for the last 15m$curveLog"
+            time_since_start < 60 && recentSteps60Minutes <= 200     ->
+                1.0 to "Activity monitor initialising for ${60 - time_since_start} more minutes: inactivity detection disabled"
+            useSleepState && recentSteps60Minutes <= 200             -> 1.0 to "Activity monitor disabled inactivity detection: sleeping state"
+            ((inactivity_idle_start > inactivity_idle_end && (now >= inactivity_idle_start || now < inactivity_idle_end))  // includes midnight
+                || (now >= inactivity_idle_start && now < inactivity_idle_end))                                           // excludes midnight
+                && recentSteps60Minutes <= 200 && ignore_inactivity_overnight && !existSleepState ->
+                1.0 to "Activity monitor disabled inactivity detection: sleeping hours"
+            bg < target_bg && recentSteps60Minutes <= 200            -> 1.0 to "Activity monitor disabled inactivity detection: bg < target"
+            recentSteps60Minutes < 50                                ->
+                (1 + 0.2 * inactivity_scale_factor).let { it to "Activity monitor detected inactivity, basal ratio: $it, ISF ratio: $it" }
+            recentSteps60Minutes <= 200                              ->
+                (1 + 0.1 * inactivity_scale_factor).let { it to "Activity monitor detected partial inactivity, basal ratio: $it, ISF ratio: $it" }
+            else                                                     -> 1.0 to "Activity monitor detected neutral state"
         }
+        // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately. The basal
+        // rate takes the whole ratio, the ISF and iobTH only its recovery part (ActivityCurve); with the floor set to 1
+        // the basal ratio stays at 1 while the ISF ratio follows the recovery. A high temp target switches the monitor off.
+        val monitorOn = activityDetection && !(isTempTarget && target_bg > 99)
+        val otherwise = if (monitorOn) otherwiseRatio else null
+        val (activityRatio, activityIsfRatio) = ActivityCurve.applied(pools, basalGlucose, otherwise, settings)
+        // for the loop run to record, so that its ratios can be worked out again when a weight or the floor changes
+        lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, basalGlucose, otherwise)
+        consoleLog.add(
+            when {
+                !activityDetection                       -> "Activity monitor disabled in settings$curveLog"
+                !monitorOn                               -> "Activity monitor disabled: tempTarget above 99$curveLog"
+                curveRatio < 1.0 || curveIsfRatio < 1.0  -> "Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog"
+                else                                     -> otherwiseLog
+            }
+        )
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
         preferences.put(DoubleKey.ActivityMonitorIsfRatio, activityIsfRatio)
         var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityEffortWeight,\"activity_late_weight\":$activityRecoveryWeight"
@@ -834,20 +861,55 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         return profile.getBasal(time) * profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time))
     }
 
+    /** The activity curve's settings, held to their ranges. */
+    internal fun activitySettings(): ActivityCurve.Settings = ActivityCurve.Settings(
+        preferences.get(DoubleKey.ActivityFastWeight), preferences.get(DoubleKey.ActivityLateWeight), preferences.get(DoubleKey.ActivityFloor)
+    ).limited()
+
     /**
-     * Fills in the Physical activity graph's history of the ISF ratio (ActivityCurveHistory) for the two days before the
-     * first loop run that recorded it, beside the basal ratio the loop recorded then (ActivityMultiplierHistory). Where
-     * that record shows activity applied (below 1), the ISF ratio is the curve's, from the step counts in the database
-     * (the phone's or the watch's, whichever was the step source then): each 5-minute count spread evenly over its
-     * minutes and run through the same curve with today's recovery weight, after a day of the counts before it
-     * to fill the pools. Spread evenly, stop and go counts less than the loop's minute-by-minute steps make it. Elsewhere
-     * it is the basal ratio itself: inactivity's, which the ISF took too, or 1, with no activity or with the monitor off
-     * or overridden by a temp target. Once per app start; what the loop recorded is never replaced.
+     * Works the last two days of activity ratios out again with the settings in force now, from what the activity curve
+     * gave each loop run ([activityCurveRuns]): the basal ratios the insulin engine counts the delivered basal against
+     * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory), as the loop
+     * would have set them with these settings. The insulin on board, the graphs and all that is worked out from them are
+     * then calculated again from the first of these runs on. Called when a weight or the floor changes; what the loop
+     * decided then stays as it was.
      */
-    internal fun backfillIsfRatios(now: Long, recoveryWeight: Double) {
+    internal fun recomputeActivityHistory() {
+        val settings = activitySettings()
+        val from = synchronized(activityHistoryLock) {
+            val runs = activityCurveRuns.runs()
+            if (runs.isEmpty()) return
+            val ratios = runs.map { it.time to ActivityCurve.applied(it.pools, it.basalGlucose, it.otherwise, settings) }
+            activityMultiplierHistory.replace(ratios.map { (time, applied) -> time to applied.first })
+            activityCurveHistory.replace(ratios.map { (time, applied) -> ActivityCurveHistory.Entry(time, applied.second) })
+            runs.first().time
+        }
+        aapsLogger.debug(LTag.APS, "Activity ratios worked out again from ${dateUtil.dateAndTimeString(from)} with $settings")
+        rxBus.send(EventNewHistoryData(from, false))
+    }
+
+    /**
+     * Fills in the two days before the first loop run that recorded them: the runs the activity ratios are worked out
+     * again from ([activityCurveRuns]) and the Physical activity graph's history of the ISF ratio (ActivityCurveHistory).
+     * The pools come from the step counts in the database (the phone's or the watch's, whichever was the step source
+     * then): each 5-minute count spread evenly over its minutes and run through the same curve, after a day of the counts
+     * before it to fill the pools. Spread evenly, stop and go counts less than the loop's minute-by-minute steps make it,
+     * and a workout marked by hand is not in them.
+     *
+     * What else the loop applied then comes from its record of the basal ratio (ActivityMultiplierHistory) and of the ISF
+     * ratio. Where it applied activity's (below 1), the ISF ratio is the curve's with [settings], and what the monitor
+     * would have set without the curve is not known: 1. Elsewhere the ISF ratio is the basal ratio itself, inactivity's,
+     * which the ISF took too, or 1; and where the loop applied none, the monitor set none if it is switched off now or a
+     * temp target that switches it off or sets the ratio was in force. Once per app start; what the loop recorded is
+     * never replaced.
+     */
+    internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings) {
         val fiveMinutes = 5 * 60 * 1000L
         val from = (now - ActivityCurveHistory.KEEP_MS) / fiveMinutes * fiveMinutes
-        val until = activityCurveHistory.entries(0, Long.MAX_VALUE).firstOrNull()?.time ?: now
+        val isfRecorded = activityCurveHistory.entries(0, Long.MAX_VALUE)
+        val isfUntil = isfRecorded.firstOrNull()?.time ?: now
+        val runsUntil = activityCurveRuns.firstTime() ?: now
+        val until = max(isfUntil, runsUntil)
         if (until - from < fiveMinutes) return
         val warmUp = 24 * 60 * 60 * 1000L
         // Each record holds the count of the 5-minute block before the one it was taken in. The blocks are centred on the
@@ -861,19 +923,46 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             val perMinute = (steps / 5.0).roundToInt()
             (5 * block - 2..5 * block + 2).map { it to perMinute }
         }.filter { it.second > 0 }
+        // the temp targets that switch the monitor off (above the normal target) or set the ratio instead (below it, if
+        // a low temp target lowers the sensitivity), as activityMonitor and invoke tell them apart
+        val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
+        val lowTargetSetsRatio = preferences.get(BooleanKey.ApsAutoIsfLowTtLowersSens)
+        val overriding = if (runsUntil - from < fiveMinutes) emptyList()
+        else persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
+            it.target() > Constants.NORMAL_TARGET_MGDL || (lowTargetSetsRatio && it.target() < Constants.NORMAL_TARGET_MGDL)
+        }
+        val runs = ArrayList<ActivityCurveRuns.Run>()
         val entries = ArrayList<ActivityCurveHistory.Entry>()
         var lastMinute = (from - warmUp) / 60_000L - 1
         var pools = ActivityCurve.State()
+        var recorded = 0 // the loop's ISF entry in force, once its record starts
         var time = from
         while (time < until) {
             val advanced = ActivityCurve.advance(lastMinute, pools, time / 60_000L + 1, minutes)
             lastMinute = advanced.first
             pools = advanced.second
             val basalRatio = activityMultiplierHistory.multiplierAt(time)
-            entries.add(ActivityCurveHistory.Entry(time, if (basalRatio < 1.0) ActivityCurve.isfRatio(pools, recoveryWeight) else basalRatio))
+            val isfRatio = if (time < isfUntil)
+                (if (basalRatio < 1.0) ActivityCurve.isfRatio(pools, settings.lateWeight) else basalRatio).also { entries.add(ActivityCurveHistory.Entry(time, it)) }
+            else {
+                while (recorded + 1 < isfRecorded.size && isfRecorded[recorded + 1].time <= time) recorded++
+                isfRecorded[recorded].isfRatio
+            }
+            if (time < runsUntil) {
+                val otherwise = when {
+                    basalRatio < 1.0 || isfRatio < 1.0 -> 1.0
+                    basalRatio > 1.0                   -> basalRatio
+                    !monitorOn || overriding.any { time >= it.timestamp && time < it.end } -> null
+                    else                               -> 1.0
+                }
+                runs.add(ActivityCurveRuns.Run(time, pools, basalGlucoseAt(time), otherwise))
+            }
             time += fiveMinutes
         }
-        activityCurveHistory.addEarlier(entries)
+        synchronized(activityHistoryLock) {
+            activityCurveRuns.addEarlier(runs)
+            activityCurveHistory.addEarlier(entries)
+        }
     }
 
     fun autoISF(profile: Profile): Double {

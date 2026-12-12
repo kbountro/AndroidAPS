@@ -122,6 +122,45 @@ class ActivityCurveHistoryImplTest : TestBase() {
     }
 
     @Test
+    fun aReplacementTakesOverFromItsFirstEntryAndWhatIsBeforeStays() {
+        val h = history()
+        h.record(t0, 0.9)
+        for (i in 1..6) h.record(t0 + i * 5 * min, 0.95)               // 0.95 from t0 + 5 minutes, the last run still open
+        h.replace(listOf(Entry(t0 + 20 * min, 0.874), Entry(t0 + 21 * min, 0.88), Entry(t0 + 25 * min, 0.9), Entry(t0 + 30 * min, 0.92)))
+        val replaced = listOf(
+            Entry(t0, 0.9),
+            Entry(t0 + 5 * min, 0.95),
+            Entry(t0 + 20 * min - 1, 0.95),                             // the stretch of 0.95 holds up to the first new entry
+            Entry(t0 + 21 * min, 0.88),                                 // the last of each 5 minutes, rounded, as recorded
+            Entry(t0 + 25 * min, 0.9),
+            Entry(t0 + 30 * min, 0.92)
+        )
+        assertThat(h.entries(0, Long.MAX_VALUE)).isEqualTo(replaced)
+        assertThat(history().entries(0, Long.MAX_VALUE)).isEqualTo(replaced)
+        // the loop carries on: a later run in the same 5 minutes takes the place of the last new entry
+        h.record(t0 + 32 * min, 0.93)
+        assertThat(h.entries(0, Long.MAX_VALUE)).isEqualTo(replaced.dropLast(1) + Entry(t0 + 32 * min, 0.93))
+    }
+
+    @Test
+    fun aReplacementFromBeforeEverythingTakesItAllAndLeavesOutBadEntries() {
+        val h = history()
+        h.record(t0 + 10 * min, 0.8)
+        h.replace(
+            listOf(
+                Entry(t0, 0.9), Entry(t0 + 5 * min, 0.6),
+                Entry(t0 + 4 * min, 0.7),                               // older than the one before it
+                Entry(t0 + 10 * min, Double.NaN),
+                Entry(t0 + 15 * min, 1.0)
+            )
+        )
+        val replaced = listOf(Entry(t0, 0.9), Entry(t0 + 5 * min, 0.6), Entry(t0 + 15 * min, 1.0))
+        assertThat(h.entries(0, Long.MAX_VALUE)).isEqualTo(replaced)
+        h.replace(emptyList())                                          // nothing to replace with: as it was
+        assertThat(h.entries(0, Long.MAX_VALUE)).isEqualTo(replaced)
+    }
+
+    @Test
     fun readsAWindowWithTheEntryBeforeItAndKeepsTwoDays() {
         val h = history()
         for (i in 0..600) h.record(t0 + i * 5 * min, if (i % 2 == 0) 0.5 else 0.6)  // 50 hours of changing ratios
