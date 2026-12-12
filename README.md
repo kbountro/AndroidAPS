@@ -504,7 +504,7 @@ after: the pools take the average of the last 5 minutes' intensities. So stop an
 a walking pace, then a pause, as on errands or around the house) moves the ratio like the steady walk it
 adds up to, instead of sending it back up in every pause, while a walk still counts from its first
 minute and the work each minute adds stays the same. A minute at a walking pace counts even on its own:
-one minute at 90 steps takes the ratio down to 0.87 over the 5 minutes and back to 0.91 two minutes
+one minute at 90 steps takes the ratio down to 0.83 over the 5 minutes and back to 0.88 two minutes
 later. The intensity moves three pools, which every session pours into, so that any number of sessions
 add up (in the code they are called fast, carry and late):
 
@@ -512,13 +512,14 @@ add up (in the code they are called fast, carry and late):
   minutes (time constant 5 minutes, after the heart-rate term of
   [Breton 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769710));
 - carry-over: what of that uptake lingers once the effort stops. It fills toward the intensity while
-  you move and empties with a 40-minute time constant, so it is all but gone 2 hours after (the
-  insulin-independent phase after exercise), and what a bout leaves grows with its length;
+  you move and empties with a 10-minute time constant, so it is all but gone half an hour after: in
+  free-living data the fall in glucose went with the walking itself and did not go on after it (below);
 - recovery: the raised insulin sensitivity of the hours after. It builds with the work done and
   saturates (Breton 2008), so that each further session adds less, as the muscle's glycogen to
   replace runs out, and it empties at a limited pace, as that glycogen is refilled:
   d(recovery)/dt = intensity x (1 - recovery) / 90 min - recovery / (0.01 + recovery) / 44 h, at most
-  1/44 of its capacity an hour, at half that pace once it holds 0.01 (below).
+  1/44 of its capacity an hour, at half that pace once it holds 0.01 (below). How much it raises the
+  insulin sensitivity, 0.2 per unit at recovery weight 1, is fitted on free-living data (below).
 
 The recovery used to fade by a fixed share, with a 10-hour time constant (Breton 2008;
 [Dalla Man 2009](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769836)): of what 45 minutes at intensity 1
@@ -533,69 +534,106 @@ the need was raised during and 1.5 hours after, then again from 6.5 to 11.5 hour
 later. Emptying at a limited pace gives that course: the pool falls by about the same amount every
 hour, then ends. Fitted to Davey's course from 3 to 17 hours after, relative to the need at 3 hours
 (the 13- and 15-hour points, not significant, at half weight), the pace scores 0.076 (weighted squared
-error) where the 10-hour fade scored 0.147; with the 1-hour point too, 0.077 and 0.102. Of what 45
-minutes at intensity 1 leave, 86% is left 3 hours after, 56% after 8, 39% after 11, 6% after 17 and
+error) where the 10-hour fade scored 0.147; with the 1-hour point too, 0.077 and 0.102. Within Davey's
+own error bars both fit (chi-square 0.9 and 1.3 on 8 degrees of freedom): the pace is preferred because
+it ends, as the need did, where the fade lingers into the next day. Of what 45 minutes at intensity 1
+leave, 86% is left 3 hours after, 56% after 8, 39% after 11, 6% after 17 and
 none after 20. A bigger session lasts longer: a 30-minute brisk walk is gone within 10 hours, 2 hours
 at intensity 1 within 35. The recovery stays one pool that every session pours into, so more activity
 never leaves less of it; and since a fuller pool takes longer to empty, two sessions can last longer
 than both alone added up (two 45-minute sessions 6 hours apart: up to 0.14 more in the pool, 13 hours
 after the second).
 
+The sizes and the carry-over time are refitted on free-living data with step counts:
+[BrisT1D](https://arxiv.org/abs/2507.17757) (19 young adults on pumps in the UK, 12 of them on
+automated insulin delivery, about 7 months each, steps from a watch) and
+[HUPA-UCM](https://data.mendeley.com/datasets/3hbcscwz44/1) (22 adults in Spain, mostly on injections,
+steps from a Fitbit), as consolidated by [MetaboNet](https://arxiv.org/abs/2601.11505). Each person's
+steps went through this curve, each 5-minute count spread evenly over its minutes, and the curve's
+prediction was compared with what happened, each person against themselves:
+
+- effort: daytime stretches (7:00 to 21:00) without logged carbs in the 3 hours before or a bolus in
+  the 2 hours before, of people whose insulin does not follow their glucose (a fixed basal): the
+  glucose over the next 30 minutes against the curve's uptake over them, the insulin acting and the
+  hour of the day taken into account. Of the 8 people with at least 100 such stretches while walking,
+  fitted one by one and pooled, the muscle took up 55 mg/dL per hour per unit of the two pools (95%
+  interval 38 to 72) with a carry-over time constant of 10 minutes, which fitted better than the 40
+  minutes before (6 of the 8 did best at 10 or 15 minutes, and fitted apart, the part after the walk
+  came out at none, if anything a rise). The meta-analysis below agrees: with these pools its 80 mg/dL per hour are 42 to
+  50 per unit;
+- recovery: nights from midnight to 6 with the CGM worn, the overnight glucose slope at a fixed basal,
+  or the insulin that automated delivery gave, against what the curve predicts if a unit of the pool
+  raised the sensitivity by 1 (at a fixed basal the basal rate times an ISF from the 1800 rule, with
+  automated delivery 1 - 1 / (1 + recovery)). Of the 12 people with 30 nights or more, pooled, 0.18 of
+  it showed (95% interval -0.23 to 0.59), and people differed widely: two on automated delivery needed
+  2 to 3 times as much, most none. After the most active days (about 12,900 steps in the 12 hours
+  before midnight) glucose did not fall overnight and automated delivery gave 6% less insulin; after a
+  logged workout or 30 minutes at a heart rate of 120 or more, 5 to 7% less. Hence 0.2 per unit. The
+  course over the hours cannot be told from these nights (the 10-hour fade and the limited pace fitted
+  them alike), so the limited pace fitted to Davey stays.
+
+These are 33 people, mostly walking, so a bolder recovery may suit someone who exercises hard: the
+recovery weight goes up to 5, the size of the clamp studies. Snacks not logged or insulin changed by
+hand after activity could hide some of the recovery at a fixed basal; the insulin given by automated
+delivery is the least exposed to that.
+
 The basal ratio is Breton's glucose equation held flat: the muscle's own uptake takes out part of the
 insulin need, and the raised sensitivity divides what is left,
 
-    basal ratio = max(floor, (1 - effort weight x 60 mg/dL/h x (effort + carry-over) / (basal x ISF)) / (1 + recovery weight x recovery))
+    basal ratio = max(floor, (1 - effort weight x 55 mg/dL/h x (effort + carry-over) / (basal x ISF)) / (1 + recovery weight x 0.2 x recovery))
 
-rounded to 0.01. Its two parts are the effort part, 1 - effort weight x 60 mg/dL/h x (effort +
+rounded to 0.01. Its two parts are the effort part, 1 - effort weight x 55 mg/dL/h x (effort +
 carry-over) / (basal x ISF), the share of the basal rate the working muscle leaves, and the recovery
-part, 1 / (1 + recovery weight x recovery). The muscle's uptake is set by the effort alone, 60 mg/dL per
-hour per unit of the two pools; the profile's basal rate times its ISF at that hour, what the basal
+part, 1 / (1 + recovery weight x 0.2 x recovery). The muscle's uptake is set by the effort alone, 55 mg/dL
+per hour per unit of the two pools; the profile's basal rate times its ISF at that hour, what the basal
 rate clears per hour, only turns that glucose into the share of the basal rate whose insulin it
 replaces. So the same walk takes the same insulin off at any hour, where a fixed share of the basal
 rate made it larger in hours with a higher basal rate. AutoISF's own changes to the ISF are left out,
 and the profile percentage changes nothing, since it moves the basal rate and the ISF in opposite
 directions. The loop puts the basal ratio on the basal rate. The ISF and iobTH take the recovery part only,
-max(0.5, 1 / (1 + recovery weight x recovery)), also rounded to 0.01: the effort part is glucose the
-working muscle takes up without insulin, gone within an hour or two, which the cut basal rate already
-allows for. It makes no unit of insulin work better: the insulin on board acts for hours, so dividing
+max(0.5, 1 / (1 + recovery weight x 0.2 x recovery)), also rounded to 0.01: the effort part is glucose
+the working muscle takes up without insulin, gone within half an hour of stopping, which the cut basal
+rate already allows for. It makes no unit of insulin work better: the insulin on board acts for hours, so dividing
 the ISF by it would tell the loop that all of that insulin works up to twice as well, and the loop
 would hold back insulin it needs once the walk ends; cutting iobTH by it (as before, halving iobTH at
 the floor during exercise) counted the same glucose a second time. The drop during a walk still
 reaches the loop through the CGM readings. For the same reason determine_basal's assumed time for the
 carbs not seen absorbing yet, 3 hours divided by the ratio, now takes the ISF ratio: it took the basal
 ratio, which stretched it to 6 hours at the floor, as if the muscle's own uptake made a meal absorb
-more slowly. The 60 mg/dL per hour come from a meta-analysis of ten
-structured-exercise studies in type 1 diabetes
+more slowly. The 55 mg/dL per hour were first 60, from a meta-analysis of ten structured-exercise
+studies in type 1 diabetes
 ([García-García 2015](https://research.monash.edu/en/publications/quantifying-the-acute-changes-in-glucose-with-exercise-in-type-1-)):
 glucose fell 4.4 mmol/L (80 mg/dL) per hour during exercise against rest, on exercise of about 45
-minutes at a moderate intensity (1 to 1.2 here), over which the two pools average 1.2 to 1.5. They
-replace a share of the basal rate set from a handful of activity episodes (2.5 times what the basal
-rate clears, per unit of the pools). The 90-minute dose constant is an estimate: with it, and the
-limited pace, 45 minutes of running leave about 26% less insulin for the night after (4 to 12 hours
-after) and 9% less the next day (16 to 24 hours after), where the 10-hour fade left 20% and 7% less.
-The [exercise consensus](https://doi.org/10.1016/S2213-8587(17)30014-1) advises about 20% less at
-bedtime after prolonged exercise (in [Campbell 2015](https://drc.bmj.com/content/3/1/e000085.full),
-with a 20% basal cut, no one went low that night): a recovery weight of 0.75 gives 21% and 7%. With
-the defaults and a basal rate that clears 35 mg/dL an hour (for example 0.8 U/h at an ISF of 44), a
-30-minute brisk walk (110 steps/min) holds the floor while it lasts and gives 0.76 an hour after, 0.86
-after two and 0.98 after eight, while the ISF's ratio is 0.86 at its end, 0.88 two hours after and
-0.98 after eight; a 45-minute run holds the floor for about 85 minutes after it (the ISF's ratio 0.66
-an hour after) and gives about 0.73 over the night after, the ISF's ratio too.
+minutes at a moderate intensity (1 to 1.2 here). They replace a share of the basal rate set from a
+handful of activity episodes (2.5 times what the basal rate clears, per unit of the pools). The 90-minute
+dose constant is an estimate. With the fitted size, 45 minutes of running leave about 7% less insulin
+for the night after (4 to 12 hours after) and 2% less the next day (16 to 24 hours after); at recovery
+weight 5, the size of the clamp studies, 26% and 9%. The
+[exercise consensus](https://doi.org/10.1016/S2213-8587(17)30014-1) advises about 20% less at bedtime
+after prolonged exercise (in [Campbell 2015](https://drc.bmj.com/content/3/1/e000085.full), with a 20%
+basal cut, no one went low that night), more than the free-living nights showed. With the defaults and
+a basal rate that clears 35 mg/dL an hour (for example 0.8 U/h at an ISF of 44), a 30-minute brisk walk
+(110 steps/min) holds the floor while it lasts and for about 10 minutes after, and gives 0.91 half an
+hour after, 0.97 an hour after and 1 after eight, while the ISF's ratio is 0.97 at its end, 0.97 two
+hours after and 1 after eight; a 45-minute run holds the floor for about 20 minutes after it (the ISF's
+ratio 0.91 an hour after) and gives about 0.93 over the night after, the ISF's ratio too.
 
 Three settings replace the old activity scale factor: the lowest basal ratio (default 0.5, 0.2-1.0,
 where 1.0 leaves the basal rate alone; the smaller of Zaharieva's two cuts, which were set 90 minutes
 ahead, while the curve can only follow the steps), and the weights of the effort part and of the
-recovery part (default 1.0, 0-2, where 0 turns that part off; their keys keep the parts' first names,
-`activity_fast_weight` and `activity_late_weight`, so the values set stay). The floor bounds the basal
+recovery part (default 1.0, where 0 turns that part off; the effort weight goes up to 2, the recovery
+weight up to 5, since people differ widely in it and 5 gives the size of the clamp studies; their keys
+keep the parts' first names, `activity_fast_weight` and `activity_late_weight`, so the values set stay,
+and now scale the refitted sizes). The floor bounds the basal
 ratio alone: the effort part asks for the whole basal rate on any brisk walk, and the floor limits the
 cut the curve makes ahead of what the CGM shows, while the loop can still go lower on the readings. The
 ISF ratio has a fixed limit of its own, 0.5, so that insulin counts as at most twice as effective:
 shared, the floor cut off the recovery when raised (at 0.7, the ISF held at 0.7 for hours after a long
 workout instead of following the recovery from about 0.6) and let it go further when lowered (at 0.3,
 with the recovery weight at 2, the ISF ratio reached 0.4 after a hard 90-minute workout). The late
-pool saturates below 1, at 0.98 at the top intensity, so at recovery weight 1 the limit holds only
-after about 4.5 hours at the top intensity, and sooner with a higher recovery weight. The time
-constants, the recovery's pace and the 40 steps/min threshold are fixed.
+pool saturates below 1, at 0.98 at the top intensity, so the ISF ratio stays above 0.84 at recovery
+weight 1, and the limit holds only at recovery weight 5, after about 4.5 hours at the top intensity.
+The time constants, the recovery's pace and the 40 steps/min threshold are fixed.
 
 The steps are the phone's own step counter (StepService), or, with "Steps from smartphone sensor"
 off, the watch's: the AAPS watch app (steps sampling on) now adds its last 10 completed minutes to the
@@ -651,10 +689,10 @@ share moves toward that within minutes (time constant 5 minutes) and fades as fa
 ends, while the carry-over pool's uptake goes on, so the effort part cuts the basal rate after a hard
 workout rather than during it. The recovery part fills at the workout's full intensity, as before, and
 still lowers the ratio during it. With the defaults and a basal rate that clears 35 mg/dL an hour, 90
-minutes marked at 1.0 hold the floor from their first minutes until about 85 minutes after they end;
-marked at 1.6, the ratio holds the floor for the first minutes only, is 0.74 after 20 minutes, follows
-the recovery part (the ISF's ratio) down to 0.56 at the end, then holds the floor for about two hours
-after it. Steps never raise the adrenaline share: a runner's cadence hardly differs between an easy
+minutes marked at 1.0 hold the floor from their first minutes until about 17 minutes after they end;
+marked at 1.6, the ratio holds the floor for the first minutes only, is 0.87 after 20 minutes, follows
+the recovery part (the ISF's ratio), 0.87 at the end, then holds the floor for about 20 minutes after
+it. Steps never raise the adrenaline share: a runner's cadence hardly differs between an easy
 jog, which lowers glucose, and a hard run. While the liver makes up for some of the uptake, the loop's
 log says how much.
 

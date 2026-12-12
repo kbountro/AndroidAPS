@@ -727,7 +727,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val (lastMinute, pools) = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, workoutMinutes, workout?.intensity ?: 0.0)
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
         val activityEffortWeight = preferences.get(DoubleKey.ActivityFastWeight).coerceIn(0.0, 2.0)
-        val activityRecoveryWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 2.0)
+        val activityRecoveryWeight = preferences.get(DoubleKey.ActivityLateWeight).coerceIn(0.0, 5.0)
         val activityFloor = preferences.get(DoubleKey.ActivityFloor).coerceIn(0.2, 1.0)
         val basalGlucose = basalGlucoseAt(dateUtil.now())
         val curveRatio = ActivityCurve.ratio(pools, activityEffortWeight, activityRecoveryWeight, activityFloor, basalGlucose)

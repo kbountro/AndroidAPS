@@ -132,7 +132,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         val lastMinute = StepService.currentMinute() - 1
         StepService.recordWatchMinutes(lastMinute, List(30) { 110 })
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5) // at the floor
-        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)       // the ISF: the recovery part only
+        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.97)       // the ISF: the recovery part only
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
         // the floor bounds the basal ratio alone: at 1 it leaves the basal rate alone, while the ISF ratio still follows
@@ -140,7 +140,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(1.0)
         clearInvocations(preferences)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.0)
-        verify(preferences).put(DoubleKey.ActivityMonitorIsfRatio, 0.86)
+        verify(preferences).put(DoubleKey.ActivityMonitorIsfRatio, 0.97)
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead
         // A workout marked by hand 20 minutes ago, with no steps at all: the curve applies all the same
@@ -155,8 +155,8 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 40 * 60_000L, now + 50 * 60_000L, 1.0).encode())
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5)
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 40 * 60_000L, now + 50 * 60_000L, 1.6).encode())
-        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.71)
-        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.72)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.91)
+        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.93)
         StepService.clear()
     }
 
@@ -362,9 +362,9 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         // before the walk the basal ratio itself: inactivity's, which the ISF took too, and 1 where the monitor applied none
         for (e in entries.filter { it.time < walkStart }) assertThat(e.isfRatio).isEqualTo(if (e.time in inactivity) 1.3 else 1.0)
         // from the walk on, while the basal rate took the activity's ratio, the curve's ISF ratio: that of a brisk walk
-        // near its end, and two hours on a little less
-        assertThat(entries.first { it.time == (walkBlock + 5) * fiveMinutes }.isfRatio).isEqualTo(0.87)
-        assertThat(entries.first { it.time == now - hour - fiveMinutes }.isfRatio).isEqualTo(0.88)
+        // near its end and still two hours on
+        assertThat(entries.first { it.time == (walkBlock + 5) * fiveMinutes }.isfRatio).isEqualTo(0.97)
+        assertThat(entries.first { it.time == now - hour - fiveMinutes }.isfRatio).isEqualTo(0.97)
         // and 1 while the temp target set the ratio
         for (e in entries.filter { it.time >= now - hour }) assertThat(e.isfRatio).isEqualTo(1.0)
     }
