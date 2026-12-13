@@ -1,20 +1,21 @@
 package app.aaps.core.interfaces.aps
 
 /**
- * Sick days: a percentage on the insulin need, started and ended by hand with the automation actions "Start sick day"
- * and "End sick day" (home-screen buttons when set up as user actions), on top of whatever profile switch is in force.
- * While a sick day runs, AutoISF takes the basal rate times its factor and the ISF and the carb ratio divided by it, as a
- * profile switch percentage would, without being one: a temporary profile switch can go on top, its percentage
- * multiplying the sick day's, and when it ends the sick day still runs. Kept in the preferences (StringNonKey.SickDays)
- * as [encode] writes it: the sick days of the last two days and the one running, oldest first.
+ * Sick days: a percentage on the insulin need, switched on and off by hand with the switch on the profile page, on top
+ * of whatever profile switch is in force. While a sick day runs, AutoISF takes the basal rate times its factor and the
+ * ISF and the carb ratio divided by it, as a profile switch percentage would, without being one: a temporary profile
+ * switch can go on top, its percentage multiplying the sick day's, and when it ends the sick day still runs. A sick day
+ * runs until switched off ([OPEN_END]). Kept in the preferences (StringNonKey.SickDays) as [encode] writes it: the sick
+ * days of the last two days and the one running, oldest first.
  *
  * The insulin engine counts the factor in force in the profile baseline over the whole sick period, the sick days that
- * follow each other with no time between ([periodStartAt]), so that starting a sick day again to extend it or change
- * its percentage does not turn the insulin given for the one before into insulin on board.
+ * follow each other with no time between ([periodStartAt]), so that changing the percentage of a running sick day, which
+ * starts one at the new percentage that follows it, does not turn the insulin given for the one before into insulin on
+ * board.
  */
 data class SickDays(val days: List<SickDay>) {
 
-    /** From [start] until [end], [percentage] of the insulin need. */
+    /** From [start] until [end] ([OPEN_END] while it runs until switched off), [percentage] of the insulin need. */
     data class SickDay(val start: Long, val end: Long, val percentage: Int) {
 
         /** The factor on the insulin need: the basal rate's, and the ISF's and carb ratio's divisor. */
@@ -39,11 +40,10 @@ data class SickDays(val days: List<SickDay>) {
     }
 
     /**
-     * A sick day of [percentage] from [now] for [minutes]: one running is ended now, so that the two follow each other,
-     * and those that ended more than two days before are dropped.
+     * A sick day of [percentage] from [now] until switched off: one running is ended now, so that the two follow each
+     * other, and those that ended more than two days before are dropped.
      */
-    fun started(now: Long, percentage: Int, minutes: Int): SickDays =
-        SickDays(endedAt(now) + SickDay(now, now + minutes * 60_000L, percentage))
+    fun started(now: Long, percentage: Int): SickDays = SickDays(endedAt(now) + SickDay(now, OPEN_END, percentage))
 
     /** The sick day running at [now] ended now, and those that ended more than two days before dropped; null if none runs. */
     fun ended(now: Long): SickDays? = if (runningAt(now) == null) null else SickDays(endedAt(now))
@@ -58,11 +58,12 @@ data class SickDays(val days: List<SickDay>) {
         /** The percentage of a sick day unless set otherwise. */
         const val DEFAULT_PERCENTAGE = 120
 
-        /** How long a sick day runs unless set otherwise or ended sooner, hours. */
-        const val DEFAULT_HOURS = 24
+        /** The lowest and the highest percentage of a sick day, as for a profile switch percentage. */
+        const val MIN_PERCENTAGE = 50
+        const val MAX_PERCENTAGE = 250
 
-        /** The longest a sick day can be set to run, hours: starting it again extends it. */
-        const val MAX_HOURS = 72
+        /** The end of a sick day that runs until switched off. */
+        const val OPEN_END = Long.MAX_VALUE
 
         /** Sick days that ended longer ago are dropped: the insulin engine reads no further back. */
         const val KEEP_MS = 48 * 60 * 60 * 1000L

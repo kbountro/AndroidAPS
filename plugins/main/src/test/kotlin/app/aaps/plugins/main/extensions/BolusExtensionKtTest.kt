@@ -24,7 +24,7 @@ class BolusExtensionKtTest : TestBaseWithProfile() {
     private val dia = 7.0
 
     @BeforeEach fun setup() {
-        insulin = InsulinLyumjevPlugin(rh, profileFunctions, rxBus, aapsLogger, config, hardLimits, uiInteraction)
+        insulin = InsulinLyumjevPlugin(preferences, rh, profileFunctions, rxBus, aapsLogger, config, hardLimits, uiInteraction)
         whenever(activePlugin.activeInsulin).thenReturn(insulin)
     }
 

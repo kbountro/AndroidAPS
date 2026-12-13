@@ -10,5 +10,7 @@ enum class IntNonKey(
 ) : IntNonPreferenceKey {
 
     ObjectivesManualEnacts("ObjectivesmanualEnacts", 0),
-    RangeToDisplay("rangetodisplay", 6)
+    RangeToDisplay("rangetodisplay", 6),
+    /** The percentage the profile page's sick-day switch starts a sick day at (SickDays). */
+    SickDayPercentage("sick_day_percentage", 120)
 }

@@ -468,11 +468,11 @@ engine only; the stock calculator used by the other insulin models is unchanged.
 
 A sick day changes the insulin need by a percentage, as a profile switch percentage does, without being
 one: a temporary profile switch can still go on top of it, and when that switch ends the sick day still
-runs. Two automation actions start and end it: "Start sick day", with the percentage (120% unless set
-otherwise, from 50 to 250%, so a stomach bug can lower the need as well) and a time after which it ends
-by itself (24 hours unless set otherwise, up to 72), and "End sick day". Set up as user actions, they
-show as buttons on the home screen. A notice on the home screen names the running sick day and when it
-ends, and the loop's log does too.
+runs. It has a switch of its own at the bottom of the profile page (the Local Profile tab), with its
+percentage beside it: from 50 to 250% in steps of 5, 120% unless set otherwise, so a stomach bug can lower
+the need as well. Switched on, the sick day runs from then on until switched off; it does not end by
+itself, and a notice on the home screen names it, and since when, for as long as it runs. The loop's log
+names it too. The page under protection keeps the switch behind it as well.
 
 While a sick day runs, AutoISF takes:
 
@@ -492,13 +492,14 @@ effort part stays the same share of the basal rate, since basal x ISF does not c
 
 The Traffic Jam engine counts the factor in the profile baseline as it counts a profile switch
 percentage: while the sick day runs, the extra basal the loop gives for it is not insulin on board, and
-once it has ended, the insulin it added and is still on board is. A sick day started while another runs
-ends that one and follows it, and the two make one sick period, over which the factor in force counts:
-pressing the button again to extend a sick day or change its percentage does not turn what was given
-for the one before into insulin on board. Raised, the earlier hours fall short of the new need and show
-as negative insulin on board; lowered, their extra shows as insulin on board. A sick day ended by hand or
-by its time ends the period. Sick days need AutoISF: with another APS, "Start sick day" refuses, and the
-engine leaves a running one out. They are kept in the preferences for two days (`SickDays`).
+once it has been switched off, the insulin it added and is still on board is. A new percentage set while
+the sick day runs starts a sick day at it that follows the one before, and the two make one sick period,
+over which the factor in force counts: changing the percentage does not turn what was given before into
+insulin on board. Raised, the earlier hours fall short of the new need and show as negative insulin on
+board; lowered, their extra shows as insulin on board. Switching it off ends the period. Sick days need
+AutoISF: with another APS the switch cannot be switched on (one running can still be switched off), and
+the engine leaves a running one out. They are kept in the preferences for two days (`SickDays`), the
+percentage for the next one beside them.
 
 ## The activity monitor's multiplier on the profile basal
 

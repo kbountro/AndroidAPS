@@ -274,7 +274,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         return if (factor == 1.0) null else profile.getIcTimeFromMidnight(MidnightUtils.secondsFromMidnight(timestamp)) / factor
     }
 
-    /** The sick days as the automation actions "Start sick day" and "End sick day" keep them, read once per change. */
+    /** The sick days as the profile page's sick-day switch keeps them, read once per change. */
     private var sickDaysRead: Pair<String, SickDays> = "" to SickDays.NONE
 
     /** The factor on the insulin need at [time]: that of the sick day running then, 1 if none ([SickDays]). */
@@ -290,14 +290,16 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     /** The sick day the home screen's notification was last set for, to set it again only when it changes. */
     private var sickDayNotified: SickDays.SickDay? = null
 
-    /** Shows the running sick day on the home screen until it ends, and takes the notice away once none runs. */
-    internal fun notifySickDay(sickDay: SickDays.SickDay?, now: Long) {
+    /**
+     * Shows the running sick day on the home screen, with when its sick period started ([since]), as long as it runs,
+     * and takes the notice away once none runs. It is set again only when the sick day changes, and after a restart.
+     */
+    internal fun notifySickDay(sickDay: SickDays.SickDay?, since: Long) {
         if (sickDay == sickDayNotified) return
         sickDayNotified = sickDay
         if (sickDay == null) uiInteraction.dismissNotification(Notification.SICK_DAY)
-        else uiInteraction.addNotificationValidTo(
-            Notification.SICK_DAY, now, rh.gs(app.aaps.core.ui.R.string.sick_day_until, sickDay.percentage, dateUtil.dateAndTimeString(sickDay.end)),
-            Notification.INFO, sickDay.end
+        else uiInteraction.addNotification(
+            Notification.SICK_DAY, rh.gs(app.aaps.core.ui.R.string.sick_day_since, sickDay.percentage, dateUtil.dateAndTimeString(since)), Notification.INFO
         )
     }
 
@@ -459,7 +461,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // carb ratio (through getIc) divided by it, and iobTH times it, as with a profile switch percentage, on top of any
         val sickDay = sickDays().runningAt(now)
         val sickFactor = sickDay?.factor ?: 1.0
-        notifySickDay(sickDay, now)
+        val sickSince = sickDays().periodStartAt(now) ?: now
+        notifySickDay(sickDay, sickSince)
         var variableSensitivity = profile.getProfileIsfMgdl() / sickFactor
         val sens = profile.getIsfMgdl("OpenAPSAutoISFPlugin")
 
@@ -487,7 +490,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityLog = if (consoleLog.size==0) "Activity Monitor skipped" else consoleLog[0]
         consoleLog.clear()
         if (sickDay != null)
-            consoleError.add("Sick day ${sickDay.percentage}% until ${dateUtil.dateAndTimeString(sickDay.end)}: basal x$sickFactor, ISF and CR / $sickFactor, iobTH x$sickFactor")
+            consoleError.add("Sick day ${sickDay.percentage}% since ${dateUtil.dateAndTimeString(sickSince)}: basal x$sickFactor, ISF and CR / $sickFactor, iobTH x$sickFactor")
         var stepActivityDetected = false
         var stepInactivityDetected = false
         // activity while either ratio is below 1: with the floor set to 1 the basal ratio stays at 1, the ISF ratio not

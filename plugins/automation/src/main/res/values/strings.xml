@@ -208,12 +208,4 @@
     <string name="workout_until">Workout until %1$s</string>
     <string name="workout_ended">Workout ended</string>
     <string name="no_workout_running">No workout running</string>
-    <string name="start_sick_day">Start sick day</string>
-    <string name="end_sick_day">End sick day</string>
-    <string name="start_sick_day_description">Start sick day: %1$d%%, ends after %2$d h</string>
-    <string name="sick_day_percentage">Insulin need [%]\n(basal rate times it, ISF and\ncarb ratio divided by it, on top\nof any profile switch)</string>
-    <string name="sick_day_ends_after">Ends by itself after [h]</string>
-    <string name="sick_day_ended">Sick day ended</string>
-    <string name="no_sick_day_running">No sick day running</string>
-    <string name="sick_days_need_autoisf">Sick days need AutoISF as the APS</string>
 </resources>

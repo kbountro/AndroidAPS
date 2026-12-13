@@ -14,6 +14,7 @@ import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ue.ValueWithUnit
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.SickDays
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -44,6 +45,7 @@ import io.reactivex.rxjava3.kotlin.plusAssign
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 class ProfileFragment : DaggerFragment() {
 
@@ -63,6 +65,7 @@ class ProfileFragment : DaggerFragment() {
     @Inject lateinit var uiInteraction: UiInteraction
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var loop: Loop
+    @Inject lateinit var sickDaySwitch: SickDaySwitch
 
     private var disposable: CompositeDisposable = CompositeDisposable()
     private var inMenu = false
@@ -88,6 +91,15 @@ class ProfileFragment : DaggerFragment() {
             profilePlugin.currentProfile()?.dia = SafeParse.stringToDouble(binding.dia.text)
             profilePlugin.currentProfile()?.name = binding.name.text.toString()
             doEdit()
+        }
+    }
+
+    /** A percentage typed into the sick-day picker, taken once it is within the range. */
+    private val sickDayPercentageWatch = object : TextWatcher {
+        override fun afterTextChanged(s: Editable) {}
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+            changeSickDayPercentage(SafeParse.stringToInt(s.toString()))
         }
     }
 
@@ -349,6 +361,45 @@ class ProfileFragment : DaggerFragment() {
         updateGUI()
     }
 
+    /**
+     * The sick-day switch and its percentage ([SickDaySwitch]), as they stand: on while a sick day runs, at its
+     * percentage. A running one can always be switched off; one can be switched on only with an APS that applies sick
+     * days (AutoISF). The percentage, from 50 to 250% in steps of 5, starts the next sick day, and changed while one
+     * runs, a sick day at it follows that one.
+     */
+    private fun buildSickDay() {
+        val running = sickDaySwitch.running()
+        binding.sickDay.setOnCheckedChangeListener(null)
+        binding.sickDay.isChecked = running != null
+        binding.sickDay.isEnabled = running != null || sickDaySwitch.available()
+        binding.sickDay.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) sickDaySwitch.switchOn() else sickDaySwitch.switchOff()
+            buildSickDay()
+        }
+        binding.sickDayPercentage.setOnValueChangedListener(null)
+        binding.sickDayPercentage.setParams(
+            (running?.percentage ?: sickDaySwitch.percentage).toDouble(), SickDays.MIN_PERCENTAGE.toDouble(), SickDays.MAX_PERCENTAGE.toDouble(), 5.0,
+            DecimalFormat("0"), false, null, sickDayPercentageWatch
+        )
+        binding.sickDayPercentage.setOnValueChangedListener { value -> changeSickDayPercentage(value.roundToInt()) }
+        showSickDayState()
+    }
+
+    private fun changeSickDayPercentage(value: Int) {
+        if (_binding == null) return
+        sickDaySwitch.changePercentage(value)
+        showSickDayState()
+    }
+
+    private fun showSickDayState() {
+        val running = sickDaySwitch.running()
+        binding.sickDayState.text = when {
+            running != null              -> rh.gs(R.string.sick_day_on_since, dateUtil.dateAndTimeString(sickDaySwitch.runningSince() ?: running.start), running.percentage)
+            !sickDaySwitch.available()   -> rh.gs(R.string.sick_days_need_autoisf)
+            else                         -> rh.gs(R.string.sick_day_off)
+        }
+    }
+
     @Synchronized
     override fun onResume() {
         super.onResume()
@@ -358,6 +409,7 @@ class ProfileFragment : DaggerFragment() {
             .observeOn(aapsSchedulers.main)
             .subscribe({ build() }, fabricPrivacy::logException)
         build()
+        buildSickDay()
     }
 
     @Synchronized

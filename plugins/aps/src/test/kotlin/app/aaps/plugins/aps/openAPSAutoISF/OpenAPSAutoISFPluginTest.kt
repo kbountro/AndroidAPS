@@ -193,7 +193,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(openAPSAutoISFPlugin.getIc(now, profile)).isNull()
         assertThat(openAPSAutoISFPlugin.getIsfMgdl(profile, "test")).isNull()
         // 125% from an hour ago for a day: the ISF and the carb ratio divided by 1.25, now and at a past time it ran
-        whenever(preferences.get(StringNonKey.SickDays)).thenReturn(SickDays.NONE.started(now - hour, 125, 24 * 60).encode())
+        whenever(preferences.get(StringNonKey.SickDays)).thenReturn(SickDays.NONE.started(now - hour, 125).encode())
         assertThat(openAPSAutoISFPlugin.sickDayFactorAt(now)).isEqualTo(1.25)
         assertThat(openAPSAutoISFPlugin.getIsfMgdl(profile, "test")).isWithin(1e-9).of(profile.getProfileIsfMgdl() / 1.25)
         val inIt = now - hour / 2
@@ -204,14 +204,14 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun theHomeScreenShowsARunningSickDayUntilItEnds() {
-        whenever(rh.gs(eq(app.aaps.core.ui.R.string.sick_day_until), any(), any())).thenReturn("Sick day 130% until later")
-        val sickDay = SickDays.SickDay(now - 3_600_000L, now + 3_600_000L, 130)
-        openAPSAutoISFPlugin.notifySickDay(sickDay, now)
-        openAPSAutoISFPlugin.notifySickDay(sickDay, now + 300_000L)        // set once, not on every loop run
-        verify(uiInteraction).addNotificationValidTo(Notification.SICK_DAY, now, "Sick day 130% until later", Notification.INFO, sickDay.end)
-        openAPSAutoISFPlugin.notifySickDay(null, now + 600_000L)            // none runs any more: taken away, once
-        openAPSAutoISFPlugin.notifySickDay(null, now + 900_000L)
+    fun theHomeScreenShowsARunningSickDayUntilSwitchedOff() {
+        whenever(rh.gs(eq(app.aaps.core.ui.R.string.sick_day_since), any(), any())).thenReturn("Sick day 130% since this morning")
+        val sickDay = SickDays.SickDay(now - 3_600_000L, SickDays.OPEN_END, 130)
+        openAPSAutoISFPlugin.notifySickDay(sickDay, sickDay.start)
+        openAPSAutoISFPlugin.notifySickDay(sickDay, sickDay.start)          // set once, not on every loop run
+        verify(uiInteraction).addNotification(Notification.SICK_DAY, "Sick day 130% since this morning", Notification.INFO)
+        openAPSAutoISFPlugin.notifySickDay(null, now)                       // none runs any more: taken away, once
+        openAPSAutoISFPlugin.notifySickDay(null, now)
         verify(uiInteraction).dismissNotification(Notification.SICK_DAY)
     }
 

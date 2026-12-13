@@ -7,7 +7,6 @@ import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.profile.ProfileSource
 import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.core.interfaces.smsCommunicator.SmsCommunicator
-import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.plugins.automation.triggers.Trigger
 import app.aaps.shared.tests.TestBaseWithProfile
 import org.junit.jupiter.api.BeforeEach
@@ -25,7 +24,6 @@ ActionsTestBase : TestBaseWithProfile() {
     @Mock lateinit var persistenceLayer: PersistenceLayer
     @Mock lateinit var sp: SP
     @Mock lateinit var uel: UserEntryLogger
-    @Mock lateinit var uiInteraction: UiInteraction
 
     init {
         addInjector {
@@ -45,19 +43,6 @@ ActionsTestBase : TestBaseWithProfile() {
             if (it is ActionEndWorkout) {
                 it.preferences = preferences
                 it.dateUtil = dateUtil
-            }
-            if (it is ActionStartSickDay) {
-                it.preferences = preferences
-                it.dateUtil = dateUtil
-                it.activePlugin = activePlugin
-                it.uiInteraction = uiInteraction
-                it.rxBus = rxBus
-            }
-            if (it is ActionEndSickDay) {
-                it.preferences = preferences
-                it.dateUtil = dateUtil
-                it.uiInteraction = uiInteraction
-                it.rxBus = rxBus
             }
             if (it is ActionStartTempTarget) {
                 it.activePlugin = activePlugin

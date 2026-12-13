@@ -40,7 +40,6 @@ import app.aaps.plugins.automation.actions.ActionAlarm
 import app.aaps.plugins.automation.actions.ActionAutoisfDisable
 import app.aaps.plugins.automation.actions.ActionAutoisfEnable
 import app.aaps.plugins.automation.actions.ActionCarePortalEvent
-import app.aaps.plugins.automation.actions.ActionEndSickDay
 import app.aaps.plugins.automation.actions.ActionEndWorkout
 import app.aaps.plugins.automation.actions.ActionNotification
 import app.aaps.plugins.automation.actions.ActionProfileSwitch
@@ -55,7 +54,6 @@ import app.aaps.plugins.automation.actions.ActionSetIobTH
 import app.aaps.plugins.automation.actions.ActionSetPpWeight
 import app.aaps.plugins.automation.actions.ActionSettingsExport
 import app.aaps.plugins.automation.actions.ActionStartTempTarget
-import app.aaps.plugins.automation.actions.ActionStartSickDay
 import app.aaps.plugins.automation.actions.ActionStartWorkout
 import app.aaps.plugins.automation.actions.ActionStopProcessing
 import app.aaps.plugins.automation.actions.ActionStopTempTarget
@@ -411,8 +409,6 @@ class AutomationPlugin @Inject constructor(
             ActionStopTempTarget(injector),
             ActionStartWorkout(injector),
             ActionEndWorkout(injector),
-            ActionStartSickDay(injector),
-            ActionEndSickDay(injector),
             ActionNotification(injector),
             ActionAlarm(injector),
             ActionSettingsExport(injector),
