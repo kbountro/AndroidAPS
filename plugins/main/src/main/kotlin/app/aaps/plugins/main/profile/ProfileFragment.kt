@@ -3,6 +3,7 @@ package app.aaps.plugins.main.profile
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.format.DateFormat
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -39,11 +40,14 @@ import app.aaps.plugins.main.R
 import app.aaps.plugins.main.databinding.ProfileFragmentBinding
 import app.aaps.plugins.main.profile.ui.TimeListEdit
 import com.google.android.material.tabs.TabLayout
+import com.google.android.material.timepicker.MaterialTimePicker
+import com.google.android.material.timepicker.TimeFormat
 import dagger.android.support.DaggerFragment
 import io.reactivex.rxjava3.disposables.CompositeDisposable
 import io.reactivex.rxjava3.kotlin.plusAssign
 import java.math.RoundingMode
 import java.text.DecimalFormat
+import java.util.Calendar
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -382,7 +386,29 @@ class ProfileFragment : DaggerFragment() {
             DecimalFormat("0"), false, null, sickDayPercentageWatch
         )
         binding.sickDayPercentage.setOnValueChangedListener { value -> changeSickDayPercentage(value.roundToInt()) }
+        binding.sickDaySince.setOnClickListener { pickSickDaySince() }
         showSickDayState()
+    }
+
+    /**
+     * A time to move the running sick period's start to, as when the sickness began before the switch was switched on: the
+     * last time the clock showed it, today or yesterday, held to a day back at most (SickDaySwitch.changeSince).
+     */
+    private fun pickSickDaySince() {
+        val since = sickDaySwitch.runningSince() ?: return
+        val cal = Calendar.getInstance().apply { timeInMillis = since }
+        val timePicker = MaterialTimePicker.Builder()
+            .setTimeFormat(if (DateFormat.is24HourFormat(context)) TimeFormat.CLOCK_24H else TimeFormat.CLOCK_12H)
+            .setHour(cal.get(Calendar.HOUR_OF_DAY))
+            .setMinute(cal.get(Calendar.MINUTE))
+            .setTitleText(rh.gs(R.string.sick_day_since_label))
+            .setTheme(app.aaps.core.ui.R.style.TimePicker)
+            .build()
+        timePicker.addOnPositiveButtonClickListener {
+            sickDaySwitch.changeSince(SickDaySwitch.lastAt(dateUtil.now(), timePicker.hour, timePicker.minute))
+            if (_binding != null) showSickDayState()
+        }
+        timePicker.show(childFragmentManager, "sick_day_since_picker")
     }
 
     private fun changeSickDayPercentage(value: Int) {
@@ -393,8 +419,12 @@ class ProfileFragment : DaggerFragment() {
 
     private fun showSickDayState() {
         val running = sickDaySwitch.running()
+        val since = sickDaySwitch.runningSince() ?: running?.start
+        binding.sickDaySinceLayout.visibility = (running != null).toVisibility()
+        binding.sickDaySince.text = since?.let { dateUtil.dateAndTimeString(it) } ?: ""
         binding.sickDayState.text = when {
-            running != null              -> rh.gs(R.string.sick_day_on_since, dateUtil.dateAndTimeString(sickDaySwitch.runningSince() ?: running.start), running.percentage)
+            running != null              -> rh.gs(R.string.sick_day_on_since, dateUtil.dateAndTimeString(since ?: running.start), running.percentage) +
+                "\n" + rh.gs(R.string.sick_day_since_hint)
             !sickDaySwitch.available()   -> rh.gs(R.string.sick_days_need_autoisf)
             else                         -> rh.gs(R.string.sick_day_off)
         }

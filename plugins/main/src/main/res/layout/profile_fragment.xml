@@ -414,6 +414,31 @@
 
                 </LinearLayout>
 
+                <LinearLayout
+                    android:id="@+id/sick_day_since_layout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_vertical"
+                        android:layout_marginEnd="10dp"
+                        android:text="@string/sick_day_since_label"
+                        android:textAppearance="?android:attr/textAppearanceMedium" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/sick_day_since"
+                        style="@style/GrayButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:contentDescription="@string/sick_day_since_label" />
+
+                </LinearLayout>
+
                 <TextView
                     android:id="@+id/sick_day_state"
                     android:layout_width="match_parent"

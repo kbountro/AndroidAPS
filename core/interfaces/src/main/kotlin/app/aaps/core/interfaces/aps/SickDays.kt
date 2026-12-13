@@ -11,7 +11,8 @@ package app.aaps.core.interfaces.aps
  * The insulin engine counts the factor in force in the profile baseline over the whole sick period, the sick days that
  * follow each other with no time between ([periodStartAt]), so that changing the percentage of a running sick day, which
  * starts one at the new percentage that follows it, does not turn the insulin given for the one before into insulin on
- * board.
+ * board. A running sick period can be moved to have started earlier, as when the sickness began before the switch was
+ * switched on ([withPeriodStart]): the insulin on board and what is worked out from it then count it from then on.
  */
 data class SickDays(val days: List<SickDay>) {
 
@@ -45,6 +46,31 @@ data class SickDays(val days: List<SickDay>) {
      */
     fun started(now: Long, percentage: Int): SickDays = SickDays(endedAt(now) + SickDay(now, OPEN_END, percentage))
 
+    /**
+     * The earliest the sick period running at [now] can be moved to start ([withPeriodStart]): [MAX_SINCE_MS] before
+     * [now], and not before the sick day before it ended, which it then follows. Null if none runs.
+     */
+    fun earliestPeriodStart(now: Long): Long? {
+        val start = periodStartAt(now) ?: return null
+        val endBefore = days.filter { it.end <= start }.maxOfOrNull { it.end } ?: Long.MIN_VALUE
+        return maxOf(now - MAX_SINCE_MS, endBefore)
+    }
+
+    /**
+     * The sick period running at [now] moved to start at [since]: the first of its sick days starts then instead, held
+     * from [earliestPeriodStart] to [now] and before that sick day's end. Null if none runs, or if it cannot be moved
+     * (its first sick day ended before [earliestPeriodStart]).
+     */
+    fun withPeriodStart(now: Long, since: Long): SickDays? {
+        val start = periodStartAt(now) ?: return null
+        val earliest = earliestPeriodStart(now) ?: return null
+        val first = days.last { it.start == start }
+        val latest = minOf(now, first.end - 1)
+        if (latest < earliest) return null
+        val moved = first.copy(start = since.coerceIn(earliest, latest))
+        return SickDays(days.map { if (it === first) moved else it })
+    }
+
     /** The sick day running at [now] ended now, and those that ended more than two days before dropped; null if none runs. */
     fun ended(now: Long): SickDays? = if (runningAt(now) == null) null else SickDays(endedAt(now))
 
@@ -64,6 +90,9 @@ data class SickDays(val days: List<SickDay>) {
 
         /** The end of a sick day that runs until switched off. */
         const val OPEN_END = Long.MAX_VALUE
+
+        /** How far back a running sick period can be moved to have started ([withPeriodStart]): a day. */
+        const val MAX_SINCE_MS = 24 * 60 * 60 * 1000L
 
         /** Sick days that ended longer ago are dropped: the insulin engine reads no further back. */
         const val KEEP_MS = 48 * 60 * 60 * 1000L

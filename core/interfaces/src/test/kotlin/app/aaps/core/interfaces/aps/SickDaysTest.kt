@@ -54,6 +54,40 @@ class SickDaysTest {
     }
 
     @Test
+    fun aRunningSickPeriodCanBeMovedToHaveStartedEarlier() {
+        // switched on 7 hours after the sickness began
+        val now = t0 + 7 * hour
+        val days = SickDays.NONE.started(now, 130)
+        val moved = days.withPeriodStart(now, t0)!!
+        assertThat(moved.days).containsExactly(SickDay(t0, SickDays.OPEN_END, 130))
+        assertThat(moved.periodStartAt(now)).isEqualTo(t0)
+        assertThat(moved.factorAt(t0 + hour)).isEqualTo(1.3)
+        // a day back at most, and not after now
+        assertThat(days.withPeriodStart(now, now - 30 * hour)!!.periodStartAt(now)).isEqualTo(now - SickDays.MAX_SINCE_MS)
+        assertThat(days.withPeriodStart(now, now + hour)!!.periodStartAt(now)).isEqualTo(now)
+        // none runs: nothing to move
+        assertThat(SickDays.NONE.withPeriodStart(now, t0)).isNull()
+        assertThat(SickDays.NONE.earliestPeriodStart(now)).isNull()
+    }
+
+    @Test
+    fun aMovedStartStaysAfterTheSickDayBeforeItAndWithinItsFirstSickDay() {
+        // one switched off 2 hours after t0, and on again 5 hours later
+        val now = t0 + 7 * hour
+        val days = SickDays.NONE.started(t0, 120).ended(t0 + 2 * hour)!!.started(now, 130)
+        assertThat(days.earliestPeriodStart(now)).isEqualTo(t0 + 2 * hour)
+        // moved back past it: held at its end, so that it follows it and the two make one period
+        val moved = days.withPeriodStart(now, t0)!!
+        assertThat(moved.days.last()).isEqualTo(SickDay(t0 + 2 * hour, SickDays.OPEN_END, 130))
+        assertThat(moved.periodStartAt(now)).isEqualTo(t0)
+        // a period whose percentage was changed: its first sick day moves, to no later than its own end
+        val changed = SickDays.NONE.started(now, 130).started(now + hour, 150)
+        val later = now + 2 * hour
+        assertThat(changed.withPeriodStart(later, now - 3 * hour)!!.days.first()).isEqualTo(SickDay(now - 3 * hour, now + hour, 130))
+        assertThat(changed.withPeriodStart(later, now + 90 * 60_000L)!!.days.first()).isEqualTo(SickDay(now + hour - 1, now + hour, 130))
+    }
+
+    @Test
     fun sickDaysEndedMoreThanTwoDaysAgoAreDropped() {
         val old = SickDays.NONE.started(t0, 130).ended(t0 + hour)!!
         assertThat(old.started(t0 + 50 * hour, 120).days).containsExactly(SickDay(t0 + 50 * hour, SickDays.OPEN_END, 120))

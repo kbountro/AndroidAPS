@@ -296,6 +296,23 @@ class ProfilePercentageBaselineTest {
     }
 
     @Test
+    fun aSickDayMovedBackCountsTheBasalGivenSinceAgainstTheHigherNeed() {
+        // 1 U/h delivered as is all along. Switched on at 130% just now, the basal before it counts at the profile's
+        // rate: nothing on board. Moved back, the basal given since counts against 1.3 U/h, and the part of it still
+        // acting shows as missing (the README's figures): about half a unit, the most from about 7 hours back.
+        val ref = start + 20 * hour
+        fun sinceHoursBack(h: Int): Double {
+            val days = SickDays(listOf(SickDays.SickDay(ref - h * hour, SickDays.OPEN_END, 130)))
+            return run({ 100 }, now = ref + hour, times = listOf(ref), sickDays = days).single().basalNetTotal.iob
+        }
+        assertThat(sinceHoursBack(0)).isWithin(1e-9).of(0.0)
+        assertThat(sinceHoursBack(2)).isWithin(0.005).of(-0.39)
+        assertThat(sinceHoursBack(4)).isWithin(0.005).of(-0.47)
+        assertThat(sinceHoursBack(7)).isWithin(0.005).of(-0.49)
+        assertThat(sinceHoursBack(12)).isWithin(0.005).of(-0.49)
+    }
+
+    @Test
     fun aReworkedActivityRecordCountsOnceTheHistoryIsMarkedChanged() {
         // The activity monitor's record says 0.8 over the switch's hours on the 100% profile, delivered as is. A change
         // to a weight of the activity curve or its floor works the record out again, here to 0.6

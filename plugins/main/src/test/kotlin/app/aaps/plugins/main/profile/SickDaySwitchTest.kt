@@ -17,8 +17,10 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.util.Calendar
 
 class SickDaySwitchTest : TestBaseWithProfile() {
 
@@ -96,6 +98,53 @@ class SickDaySwitchTest : TestBaseWithProfile() {
         // the same percentage again: nothing changes
         sut.changePercentage(150)
         assertThat(SickDays.decode(stored)).isEqualTo(days)
+    }
+
+    @Test
+    fun theRunningSickPeriodCanBeMovedToHaveStartedEarlier() {
+        sut.switchOn()
+        recalculatedFrom.clear()
+        // sick since 7 hours before it was switched on
+        sut.changeSince(now - 7 * hour)
+        assertThat(sut.runningSince()).isEqualTo(now - 7 * hour)
+        assertThat(SickDays.decode(stored).days).containsExactly(SickDay(now - 7 * hour, SickDays.OPEN_END, 120))
+        // the insulin on board and what depends on it are worked out again from the new start, and the notice says it
+        assertThat(recalculatedFrom).containsExactly(now - 7 * hour)
+        verify(uiInteraction, times(2)).addNotification(Notification.SICK_DAY, "Sick day on", Notification.INFO)
+        // moved later again: from the earlier, old start
+        sut.changeSince(now - 2 * hour)
+        assertThat(recalculatedFrom).containsExactly(now - 7 * hour, now - 7 * hour).inOrder()
+        // a day back at most; the same start again changes nothing
+        sut.changeSince(now - 30 * hour)
+        assertThat(sut.runningSince()).isEqualTo(now - 24 * hour)
+        assertThat(sut.earliestSince()).isEqualTo(now - 24 * hour)
+        val recalculations = recalculatedFrom.size
+        sut.changeSince(now - 30 * hour)
+        assertThat(recalculatedFrom).hasSize(recalculations)
+    }
+
+    @Test
+    fun withNoSickDayRunningThereIsNothingToMove() {
+        sut.changeSince(now - hour)
+        assertThat(stored).isEmpty()
+        assertThat(sut.earliestSince()).isNull()
+        assertThat(recalculatedFrom).isEmpty()
+    }
+
+    @Test
+    fun aClockTimeIsTheLastTimeTheClockShowedIt() {
+        val clock = Calendar.getInstance().apply { timeInMillis = now }
+        val hourNow = clock.get(Calendar.HOUR_OF_DAY)
+        val minuteNow = clock.get(Calendar.MINUTE)
+        // an hour earlier on the clock: about an hour ago
+        val earlier = SickDaySwitch.lastAt(now, (hourNow + 23) % 24, minuteNow)
+        assertThat(now - earlier).isAtLeast(hour)
+        assertThat(now - earlier).isLessThan(hour + 60_000L)
+        // an hour later on the clock: yesterday, about 23 hours ago
+        val later = SickDaySwitch.lastAt(now, (hourNow + 1) % 24, minuteNow)
+        assertThat(now - later).isAtLeast(23 * hour)
+        assertThat(now - later).isLessThan(23 * hour + 60_000L)
+        assertThat(Calendar.getInstance().apply { timeInMillis = later }.get(Calendar.HOUR_OF_DAY)).isEqualTo((hourNow + 1) % 24)
     }
 
     @Test

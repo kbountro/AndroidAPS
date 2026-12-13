@@ -474,6 +474,18 @@ the need as well. Switched on, the sick day runs from then on until switched off
 itself, and a notice on the home screen names it, and since when, for as long as it runs. The loop's log
 names it too. The page under protection keeps the switch behind it as well.
 
+While a sick day runs, "Sick since" beside the switch shows when its sick period started, and tapping it
+moves that start, to an earlier time when the sickness began before it was switched on: the last time the
+clock showed the time picked, today or yesterday, a day back at most, and not before a sick day switched
+off earlier ended (picked earlier, it starts as that one ended and the two make one period). The insulin
+on board, the carbs on board, autosens and the graphs are then worked out again from that time, as if the
+sick day had run since: the basal the loop gave since then counts against the higher need, so the part of
+it still acting shows as missing insulin (negative IOB) and the loop makes it up, and the carb ratio and
+ISF of those hours are divided by the factor. What the loop gave then stays as it was. On a 1 U/h
+profile at 130%, with the profile rate delivered all along, moving the start 2 hours back makes up 0.39 U,
+4 hours back 0.47 U, and 7 hours back or more 0.49 U: basal given longer ago has done its work, so going
+further back changes only the carbs and the graphs.
+
 While a sick day runs, AutoISF takes:
 
 - the basal rate times its factor, and with it the limits that follow the basal rate (the maximum safe
