@@ -9,11 +9,13 @@ import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
 import app.aaps.core.interfaces.aps.OapsProfileAutoIsf
+import app.aaps.core.interfaces.aps.SickDays
 import app.aaps.core.interfaces.automation.AutomationStateInterface
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
+import app.aaps.core.interfaces.notifications.Notification
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profiling.Profiler
 import app.aaps.core.interfaces.rx.events.EventNewHistoryData
@@ -24,6 +26,8 @@ import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.UnitDoubleKey
+import app.aaps.core.objects.profile.ProfileSealed
+import app.aaps.core.utils.MidnightUtils
 import app.aaps.plugins.aps.openAPSSMB.StepService
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
@@ -35,6 +39,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -175,6 +180,39 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.91)
         verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.93)
         StepService.clear()
+    }
+
+    @Test
+    fun aSickDayDividesTheIsfAndTheCarbRatioAsAProfilePercentageWould() {
+        val hour = 3_600_000L
+        val profile = ProfileSealed.EPS(effectiveProfileSwitch, activePlugin)
+        assertThat(openAPSAutoISFPlugin.supportsSickDays()).isTrue()
+        assertThat(openAPSAutoISFPlugin.supportsDynamicIc()).isTrue()
+        // none running: the profile's own
+        assertThat(openAPSAutoISFPlugin.sickDayFactorAt(now)).isEqualTo(1.0)
+        assertThat(openAPSAutoISFPlugin.getIc(now, profile)).isNull()
+        assertThat(openAPSAutoISFPlugin.getIsfMgdl(profile, "test")).isNull()
+        // 125% from an hour ago for a day: the ISF and the carb ratio divided by 1.25, now and at a past time it ran
+        whenever(preferences.get(StringNonKey.SickDays)).thenReturn(SickDays.NONE.started(now - hour, 125, 24 * 60).encode())
+        assertThat(openAPSAutoISFPlugin.sickDayFactorAt(now)).isEqualTo(1.25)
+        assertThat(openAPSAutoISFPlugin.getIsfMgdl(profile, "test")).isWithin(1e-9).of(profile.getProfileIsfMgdl() / 1.25)
+        val inIt = now - hour / 2
+        assertThat(openAPSAutoISFPlugin.getIc(inIt, profile)).isWithin(1e-9).of(profile.getIcTimeFromMidnight(MidnightUtils.secondsFromMidnight(inIt)) / 1.25)
+        assertThat(openAPSAutoISFPlugin.getIc(profile)).isWithin(1e-9).of(profile.getIcTimeFromMidnight(MidnightUtils.secondsFromMidnight(now)) / 1.25)
+        // before it started: the profile's own
+        assertThat(openAPSAutoISFPlugin.getIc(now - 2 * hour, profile)).isNull()
+    }
+
+    @Test
+    fun theHomeScreenShowsARunningSickDayUntilItEnds() {
+        whenever(rh.gs(eq(app.aaps.core.ui.R.string.sick_day_until), any(), any())).thenReturn("Sick day 130% until later")
+        val sickDay = SickDays.SickDay(now - 3_600_000L, now + 3_600_000L, 130)
+        openAPSAutoISFPlugin.notifySickDay(sickDay, now)
+        openAPSAutoISFPlugin.notifySickDay(sickDay, now + 300_000L)        // set once, not on every loop run
+        verify(uiInteraction).addNotificationValidTo(Notification.SICK_DAY, now, "Sick day 130% until later", Notification.INFO, sickDay.end)
+        openAPSAutoISFPlugin.notifySickDay(null, now + 600_000L)            // none runs any more: taken away, once
+        openAPSAutoISFPlugin.notifySickDay(null, now + 900_000L)
+        verify(uiInteraction).dismissNotification(Notification.SICK_DAY)
     }
 
     @Test

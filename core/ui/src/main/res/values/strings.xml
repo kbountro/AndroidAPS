@@ -699,4 +699,5 @@
 
     <!--    Playback-->
     <string name="audio_playback_attribution">"AAPS plays audio"</string>
+    <string name="sick_day_until">Sick day %1$d%% until %2$s</string>
 </resources>

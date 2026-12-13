@@ -33,6 +33,7 @@ import app.aaps.core.interfaces.aps.DuraIsfStart
 import app.aaps.core.interfaces.aps.GlucoseStatus
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
 import app.aaps.core.interfaces.aps.OapsProfileAutoIsf
+import app.aaps.core.interfaces.aps.SickDays
 import app.aaps.core.interfaces.automation.AutomationStateInterface
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.configuration.Config
@@ -255,6 +256,51 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     // irrelevant here but gets called by other profile functions and must be TRUE; otherwise averageISF falls back to profile sens
     override fun supportsDynamicIsf() = true    //false //: Boolean = preferences.get(BooleanKey.ApsUseAutoIsf)
 
+    /** Sick days ([SickDays]): the basal rate times the running one's factor, the ISF and the carb ratio divided by it. */
+    override fun supportsSickDays() = true
+
+    /** The carb ratio is the profile's, divided by the factor of a sick day running then ([getIc]). */
+    override fun supportsDynamicIc() = true
+
+    override fun getIc(profile: Profile): Double? = getIc(dateUtil.now(), profile)
+
+    /**
+     * The carb ratio at [timestamp] while a sick day runs then: the profile's, divided by the sick day's factor, as a
+     * profile switch percentage divides it. Null otherwise: the profile's own. The bolus wizard, the carbs on board and
+     * the loop all take it from the profile, which asks for it here.
+     */
+    override fun getIc(timestamp: Long, profile: Profile): Double? {
+        val factor = sickDayFactorAt(timestamp)
+        return if (factor == 1.0) null else profile.getIcTimeFromMidnight(MidnightUtils.secondsFromMidnight(timestamp)) / factor
+    }
+
+    /** The sick days as the automation actions "Start sick day" and "End sick day" keep them, read once per change. */
+    private var sickDaysRead: Pair<String, SickDays> = "" to SickDays.NONE
+
+    /** The factor on the insulin need at [time]: that of the sick day running then, 1 if none ([SickDays]). */
+    internal fun sickDayFactorAt(time: Long): Double = sickDays().factorAt(time)
+
+    private fun sickDays(): SickDays {
+        val stored: String? = preferences.get(StringNonKey.SickDays)
+        val read = sickDaysRead
+        if (stored == read.first) return read.second
+        return SickDays.decode(stored).also { sickDaysRead = (stored ?: "") to it }
+    }
+
+    /** The sick day the home screen's notification was last set for, to set it again only when it changes. */
+    private var sickDayNotified: SickDays.SickDay? = null
+
+    /** Shows the running sick day on the home screen until it ends, and takes the notice away once none runs. */
+    internal fun notifySickDay(sickDay: SickDays.SickDay?, now: Long) {
+        if (sickDay == sickDayNotified) return
+        sickDayNotified = sickDay
+        if (sickDay == null) uiInteraction.dismissNotification(Notification.SICK_DAY)
+        else uiInteraction.addNotificationValidTo(
+            Notification.SICK_DAY, now, rh.gs(app.aaps.core.ui.R.string.sick_day_until, sickDay.percentage, dateUtil.dateAndTimeString(sickDay.end)),
+            Notification.INFO, sickDay.end
+        )
+    }
+
     override fun getIsfMgdl(profile: Profile, caller: String): Double? {
         val start = dateUtil.now()
         val multiplier = (profile as ProfileSealed.EPS).value.originalPercentage / 100.0
@@ -267,7 +313,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         else
             uiInteraction.dismissNotification(Notification.DYN_ISF_FALLBACK)
         profiler.log(LTag.APS, String.format(Locale.getDefault(), "getIsfMgdl() %s %f %s %s", sensitivity.first, sensitivity.second, dateUtil.dateAndTimeAndSecondsString(start), caller), start)
-        return sensitivity.second?.let { it * multiplier }
+        // while a sick day runs, the profile's ISF divided by its factor, as a profile switch percentage divides it
+        return sensitivity.second?.let { it * multiplier } ?: sickDayFactorAt(start).takeIf { it != 1.0 }?.let { profile.getProfileIsfMgdl() / it }
     }
 
     override fun getAverageIsfMgdl(timestamp: Long, caller: String): Double? {
@@ -408,7 +455,12 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         )
 
         var autosensResult = AutosensResult()
-        var variableSensitivity = profile.getProfileIsfMgdl()
+        // A sick day running: the basal rate times its factor, the ISF (sens, through getIsfMgdl, and autoISF's) and the
+        // carb ratio (through getIc) divided by it, and iobTH times it, as with a profile switch percentage, on top of any
+        val sickDay = sickDays().runningAt(now)
+        val sickFactor = sickDay?.factor ?: 1.0
+        notifySickDay(sickDay, now)
+        var variableSensitivity = profile.getProfileIsfMgdl() / sickFactor
         val sens = profile.getIsfMgdl("OpenAPSAutoISFPlugin")
 
         if (constraintsChecker.isAutosensModeEnabled().value()) {
@@ -434,6 +486,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityIsfRatio = preferences.get(DoubleKey.ActivityMonitorIsfRatio)
         val activityLog = if (consoleLog.size==0) "Activity Monitor skipped" else consoleLog[0]
         consoleLog.clear()
+        if (sickDay != null)
+            consoleError.add("Sick day ${sickDay.percentage}% until ${dateUtil.dateAndTimeString(sickDay.end)}: basal x$sickFactor, ISF and CR / $sickFactor, iobTH x$sickFactor")
         var stepActivityDetected = false
         var stepInactivityDetected = false
         // activity while either ratio is below 1: with the floor set to 1 the basal ratio stays at 1, the ISF ratio not
@@ -450,7 +504,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             dia = 0.0, // not used
             min_5m_carbimpact = 0.0, // not used
             max_iob = constraintsChecker.getMaxIOBAllowed().also { inputConstraints.copyReasons(it) }.value(),
-            max_daily_basal = profile.getMaxDailyBasal(),
+            max_daily_basal = profile.getMaxDailyBasal() * sickFactor,
             max_basal = constraintsChecker.getMaxBasalAllowed(profile).also { inputConstraints.copyReasons(it) }.value(),
             min_bg = minBg,
             max_bg = maxBg,
@@ -480,7 +534,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             now = calendar.get(Calendar.HOUR_OF_DAY),
             // end mod
             maxCOB = SMBDefaults.maxCOB,
-            skip_neutral_temps = pump.setNeutralTempAtFullHour(),
+            // while a sick day runs, the basal rate above is not the pump's own: a neutral temp is set at it rather than
+            // the temp cancelled, which would leave the pump at its own rate
+            skip_neutral_temps = pump.setNeutralTempAtFullHour() && sickFactor == 1.0,
             remainingCarbsCap = SMBDefaults.remainingCarbsCap,
             enableUAM = constraintsChecker.isUAMEnabled().also { inputConstraints.copyReasons(it) }.value(),
             A52_risk_enable = SMBDefaults.A52_risk_enable,
@@ -494,7 +550,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             maxUAMSMBBasalMinutes = preferences.get(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb),
             bolus_increment = pump.pumpDescription.bolusStep,
             carbsReqThreshold = preferences.get(IntKey.ApsCarbsRequestThreshold),
-            current_basal = activePlugin.activePump.baseBasalRate,
+            current_basal = activePlugin.activePump.baseBasalRate * sickFactor,
             temptargetSet = isTempTarget,
             autosens_max = preferences.get(DoubleKey.AutosensMax),
             out_units = if (profileFunction.getUnits() == GlucoseUnit.MMOL) "mmol/L" else "mg/dl",
@@ -547,7 +603,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         var use_iobTH = false
         if (iobThresholdPercent != 100) {
             val monitorApplies = !exerciseModeActive && !resistanceModeActive && (stepActivityDetected || stepInactivityDetected)
-            iobTH_reduction_ratio = profile_percentage / 100.0 * iobThRatio(sensitivityRatio, monitorApplies)
+            iobTH_reduction_ratio = profile_percentage / 100.0 * sickFactor * iobThRatio(sensitivityRatio, monitorApplies)
             use_iobTH = true
         }
         // the effective iobTH, U: the SMB block (loop_smb) and the SMB cap (determine_basal) both use this one figure
@@ -966,7 +1022,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     }
 
     fun autoISF(profile: Profile): Double {
-        val sens = profile.getProfileIsfMgdl()
+        // divided by the factor of a sick day running, as by a profile switch percentage
+        val sens = profile.getProfileIsfMgdl() / sickDayFactorAt(dateUtil.now())
         val glucose_status = glucoseStatusProvider.glucoseStatusData as GlucoseStatusAutoIsf?
 
         val high_temptarget_raises_sensitivity = exerciseMode || highTemptargetRaisesSensitivity

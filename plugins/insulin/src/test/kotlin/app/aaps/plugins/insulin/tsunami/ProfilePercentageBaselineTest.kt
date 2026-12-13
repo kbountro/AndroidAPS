@@ -7,8 +7,10 @@ import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.data.Block
 import app.aaps.core.data.model.data.TargetBlock
+import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.interfaces.aps.SickDays
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.insulin.TsunamiIobResult
 import app.aaps.core.interfaces.plugin.ActivePlugin
@@ -20,6 +22,7 @@ import app.aaps.core.interfaces.rx.events.EventNewHistoryData
 import app.aaps.core.interfaces.rx.events.EventTherapyEventChange
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.DoubleKey
+import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.profile.ProfileSealed
 import com.google.common.truth.Truth.assertThat
@@ -62,28 +65,33 @@ class ProfilePercentageBaselineTest {
         tempBasals: List<TB> = emptyList(),
         multiplier: Double = 1.0,
         now: Long = start + 10 * hour,
-        times: List<Long> = pastTimes
+        times: List<Long> = pastTimes,
+        sickDays: SickDays = SickDays.NONE,
+        apsAppliesSickDays: Boolean = true
     ): List<TsunamiIobResult> {
         val multipliers = mock<ActivityMultiplierHistory>()
         whenever(multipliers.multiplierAt(any())).thenAnswer { invocation ->
             if (invocation.getArgument<Long>(0) in switchStart until switchEnd) multiplier else 1.0
         }
-        val engine = engine(percentageAt, tempBasals, multipliers, Observable.never(), now)
+        val engine = engine(percentageAt, tempBasals, multipliers, Observable.never(), now, sickDays, apsAppliesSickDays)
         return times.map { engine.resultAt(it, 1.0) }
     }
 
     /**
-     * The engine with the profile at [percentageAt], [tempBasals], the activity monitor's record [multipliers] and [now],
-     * told of changes to the history by [historyChanged].
+     * The engine with the profile at [percentageAt], [tempBasals], the activity monitor's record [multipliers], [now] and
+     * [sickDays], which the APS applies if [apsAppliesSickDays], told of changes to the history by [historyChanged].
      */
     private fun engine(
         percentageAt: (Long) -> Int,
         tempBasals: List<TB>,
         multipliers: ActivityMultiplierHistory,
         historyChanged: Observable<EventNewHistoryData>,
-        now: Long
+        now: Long,
+        sickDays: SickDays = SickDays.NONE,
+        apsAppliesSickDays: Boolean = true
     ): TsunamiIobEngineImpl {
         val preferences = mock<Preferences>()
+        whenever(preferences.get(StringNonKey.SickDays)).thenReturn(sickDays.encode())
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSpeedMultiplier)).thenReturn(1.0)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteStartSpeed)).thenReturn(0.31)
         whenever(preferences.get(DoubleKey.InsulinTrafficJamSiteRamp)).thenReturn(48.0)
@@ -110,6 +118,9 @@ class ProfilePercentageBaselineTest {
         whenever(pump.isFakingTempsByExtendedBoluses).thenReturn(false)
         val activePlugin = mock<ActivePlugin>()
         whenever(activePlugin.activePump).thenReturn(pump)
+        val aps = mock<APS>()
+        whenever(aps.supportsSickDays()).thenReturn(apsAppliesSickDays)
+        whenever(activePlugin.activeAPS).thenReturn(aps)
         val rxBus = mock<RxBus>()
         whenever(rxBus.toObservable(EventNewHistoryData::class.java)).thenReturn(historyChanged)
         whenever(rxBus.toObservable(EventTherapyEventChange::class.java)).thenReturn(Observable.never())
@@ -226,6 +237,62 @@ class ProfilePercentageBaselineTest {
         val tempUnderTheMultiplier = run({ 100 }, tempOverTheSwitch(1.5), multiplier = 0.8)
         for (i in 48..120) assertSameResults(boost[i], tempUnderTheMultiplier[i])
         for (result in boost) assertSame(result.basalNetAutoTotal, result.basalNetTotal)
+    }
+
+    /** A 130% sick day over the switch's hours, unless said otherwise. */
+    private val sickOverTheSwitch = SickDays(listOf(SickDays.SickDay(switchStart, switchEnd, 130)))
+
+    @Test
+    fun aSickDayCountsInTheBaselineWhileItRunsAndItsExtraIsIobOnceItHasEnded() {
+        // The loop gives the sick day's 1.3 U/h as a temp basal on the 100% profile. While it runs that is the baseline,
+        // as for a 130% profile switch the pump delivers: no net basal insulin on board.
+        val sick = run({ 100 }, tempOverTheSwitch(1.3), sickDays = sickOverTheSwitch)
+        val boost = run(switchTo(130))
+        for (i in 24..47) {
+            assertNoNetBasal(sick[i])
+            assertSameResults(sick[i], boost[i])
+        }
+        // Once it has ended, the minutes it ran count at the profile's own rate: the extra it gave and is still on board
+        // is insulin on board, as from that temp basal without a sick day, and as once the switch has ended.
+        val temp = run({ 100 }, tempOverTheSwitch(1.3))
+        for (i in 48..120) {
+            assertSameResults(sick[i], temp[i])
+            assertSameResults(sick[i], boost[i])
+        }
+        assertThat(sick[60].basalNetTotal.iob).isGreaterThan(0.0)
+    }
+
+    @Test
+    fun aProfileSwitchPercentageGoesOnTopOfASickDay() {
+        // An 80% switch while the 130% sick day runs: the loop gives 0.8 x 1.3 = 1.04 U/h, the baseline then
+        val both = run(switchTo(80), tempOverTheSwitch(1.04), sickDays = sickOverTheSwitch)
+        for (i in 24..47) assertNoNetBasal(both[i])
+    }
+
+    @Test
+    fun sickDaysThatFollowEachOtherCountAtTheFactorInForceOverTheWholePeriod() {
+        // 130% for the first hour, then 150%, started again with no time between: one sick period. The loop gave 1.3
+        // and then 1.5 U/h. At 150%, the hour at 130% counts at 1.5 U/h too, as under a 150% switch over both hours:
+        // what it gave then falls short of what is needed now.
+        val oneHour = switchStart + hour
+        val days = SickDays(listOf(SickDays.SickDay(switchStart, oneHour, 130), SickDays.SickDay(oneHour, switchEnd, 150)))
+        val temps = listOf(
+            TB(timestamp = switchStart, type = TB.Type.NORMAL, isAbsolute = true, rate = 1.3, duration = hour),
+            TB(timestamp = oneHour, type = TB.Type.NORMAL, isAbsolute = true, rate = 1.5, duration = hour)
+        )
+        val sick = run({ 100 }, temps, sickDays = days)
+        val at130 = run(switchTo(130), temps)
+        val at150 = run(switchTo(150), temps)
+        for (i in 24..35) assertSameResults(sick[i], at130[i])
+        for (i in 36..47) assertSameResults(sick[i], at150[i])
+        assertThat(sick[40].basalNetTotal.iob).isLessThan(0.0)
+    }
+
+    @Test
+    fun aSickDayCountsOnlyWithAnApsThatAppliesIt() {
+        val ignored = run({ 100 }, tempOverTheSwitch(1.3), sickDays = sickOverTheSwitch, apsAppliesSickDays = false)
+        val temp = run({ 100 }, tempOverTheSwitch(1.3))
+        for (i in ignored.indices) assertSameResults(ignored[i], temp[i])
     }
 
     @Test

@@ -6,6 +6,7 @@ import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.interfaces.aps.SickDays
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.insulin.Insulin
 import app.aaps.core.interfaces.insulin.TsunamiIobEngine
@@ -18,6 +19,7 @@ import app.aaps.core.interfaces.rx.events.EventNewHistoryData
 import app.aaps.core.interfaces.rx.events.EventTherapyEventChange
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.DoubleKey
+import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.extensions.convertedToAbsolute
 import app.aaps.core.objects.extensions.plus
@@ -731,6 +733,13 @@ class TsunamiIobEngineImpl @Inject constructor(
                 records.minuteBasal(percentageRunStart - 60_000L)?.percentage == referencePercentage
             ) percentageRunStart -= 60_000L
 
+        // The sick day running at percentageReference, if the APS applies sick days (step 4): its factor counts over the
+        // whole sick period, from the first of the sick days that follow each other up to it, until its end.
+        val sickDays = SickDays.decode(preferences.get(StringNonKey.SickDays))
+        val sickDay = sickDays.runningAt(percentageReference)?.takeIf { activePlugin.activeAPS.supportsSickDays() }
+        val sickFrom = if (sickDay == null) Long.MAX_VALUE else sickDays.periodStartAt(percentageReference) ?: sickDay.start
+        val sickUntil = sickDay?.end ?: Long.MIN_VALUE
+
         while (bTime < toTime) {
             val nextTime = min(bTime + 60000L, toTime)
             val durationMins = (nextTime - bTime) / 60000.0
@@ -800,10 +809,17 @@ class TsunamiIobEngineImpl @Inject constructor(
                     // baseline too, since the activity multiplier replaced the autosens ratio then; the delivered basal
                     // counts against it whatever the loop chose to deliver. The future minutes of the IOB arrays and of
                     // the zero-temp projection take no multiplier.
+                    // While a sick day runs at the reference time (SickDays), the baseline is the rate times its factor,
+                    // as for a profile switch percentage and on top of one, over the whole sick period and the minutes
+                    // ahead until the sick day ends: the extra basal the loop gives for it is not insulin on board, nor
+                    // is what was given for the sick days before it in the same period, at the factor in force now.
+                    // Once the period has ended, its minutes count without it: the insulin it added and is still on
+                    // board is insulin on board.
                     val percentage = minuteBasal.percentage
+                    val sickFactor = if (bTime >= sickFrom && bTime < sickUntil) sickDay?.factor ?: 1.0 else 1.0
                     val baseRate =
-                        if (bTime >= percentageRunStart || percentage <= 0) profileRate
-                        else profileRate * 100.0 / percentage
+                        (if (bTime >= percentageRunStart || percentage <= 0) profileRate
+                        else profileRate * 100.0 / percentage) * sickFactor
                     val activityMultiplier = if (bTime < currentNow) activityMultiplierHistory.multiplierAt(bTime) else 1.0
                     val basalRate = baseRate * activityMultiplier
                     val absAmt = absoluteRate * (durationMins / 60.0)
@@ -856,7 +872,8 @@ class TsunamiIobEngineImpl @Inject constructor(
      *  - [PROFILE]: the theoretical profile baseline, the profile basal alone, by the same rule -
      *    the profile switch's rate while its percentage is in force, the profile's own rate, without
      *    the percentage, once another one is, and in the past minutes in which AutoISF's activity
-     *    monitor multiplied it, that rate times the multiplier (buildDoseEventTimeline, step 4).
+     *    monitor multiplied it, that rate times the multiplier; while a sick day runs, times its factor
+     *    over the whole sick period, as for a percentage (buildDoseEventTimeline, step 4).
      *    autoProfileBasal (which scales with sensitivityRatio) moves at the profile basal's rate and
      *    must never feed back into it, or the "ground truth" profile curve would shift with autosens
      *    instead of reflecting only the programmed rate. With no temp basal, no other insulin on

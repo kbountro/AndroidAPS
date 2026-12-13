@@ -78,6 +78,8 @@ abstract class Action(val injector: HasAndroidInjector) {
                 ActionStopTempTarget::class.java.simpleName       -> ActionStopTempTarget(injector).fromJSON(data.toString())
                 ActionStartWorkout::class.java.simpleName         -> ActionStartWorkout(injector).fromJSON(data.toString())
                 ActionEndWorkout::class.java.simpleName           -> ActionEndWorkout(injector).fromJSON(data.toString())
+                ActionStartSickDay::class.java.simpleName         -> ActionStartSickDay(injector).fromJSON(data.toString())
+                ActionEndSickDay::class.java.simpleName           -> ActionEndSickDay(injector).fromJSON(data.toString())
                 ActionSetAutomationState::class.java.simpleName   -> ActionSetAutomationState(injector).fromJSON(data.toString())
                 else                                              -> throw ClassNotFoundException(type)
             }

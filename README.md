@@ -464,6 +464,42 @@ percentage again continues it. A switch to another profile, and a profile switch
 baseline as before: only the percentage is left out, once it has ended. This acts in the Traffic Jam
 engine only; the stock calculator used by the other insulin models is unchanged.
 
+## Sick days
+
+A sick day changes the insulin need by a percentage, as a profile switch percentage does, without being
+one: a temporary profile switch can still go on top of it, and when that switch ends the sick day still
+runs. Two automation actions start and end it: "Start sick day", with the percentage (120% unless set
+otherwise, from 50 to 250%, so a stomach bug can lower the need as well) and a time after which it ends
+by itself (24 hours unless set otherwise, up to 72), and "End sick day". Set up as user actions, they
+show as buttons on the home screen. A notice on the home screen names the running sick day and when it
+ends, and the loop's log does too.
+
+While a sick day runs, AutoISF takes:
+
+- the basal rate times its factor, and with it the limits that follow the basal rate (the maximum safe
+  temp basal and the largest SMB);
+- the ISF and the carb ratio divided by it, through the profile, so the loop, the bolus wizard and the
+  carbs on board all take them, as from a percentage (the bolus wizard's ISF is AutoISF's average of the
+  last 24 hours, which follows a sick day as it follows a percentage);
+- iobTH times it, as the profile switch percentage.
+
+A profile switch's percentage multiplies on top: an 80% switch for a workout on a 130% sick day gives
+104%, and 130% again when the switch ends. The pump's own basal rate stays the profile's; the loop gives
+the sick day's share as temp basals, so the sick day acts while the loop runs closed. For the same
+reason the loop sets a neutral temp basal at the sick day's rate rather than cancelling the temp, also
+on a pump set to skip neutral temps (Medtronic's setting), while a sick day runs. The activity curve's
+effort part stays the same share of the basal rate, since basal x ISF does not change.
+
+The Traffic Jam engine counts the factor in the profile baseline as it counts a profile switch
+percentage: while the sick day runs, the extra basal the loop gives for it is not insulin on board, and
+once it has ended, the insulin it added and is still on board is. A sick day started while another runs
+ends that one and follows it, and the two make one sick period, over which the factor in force counts:
+pressing the button again to extend a sick day or change its percentage does not turn what was given
+for the one before into insulin on board. Raised, the earlier hours fall short of the new need and show
+as negative insulin on board; lowered, their extra shows as insulin on board. A sick day ended by hand or
+by its time ends the period. Sick days need AutoISF: with another APS, "Start sick day" refuses, and the
+engine leaves a running one out. They are kept in the preferences for two days (`SickDays`).
+
 ## The activity monitor's multiplier on the profile basal
 
 AutoISF's activity monitor multiplies the profile basal rate: below 1 during and after activity (the
