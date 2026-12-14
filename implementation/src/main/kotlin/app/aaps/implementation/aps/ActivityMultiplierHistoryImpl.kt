@@ -24,7 +24,7 @@ class ActivityMultiplierHistoryImpl @Inject constructor(
          */
         const val HOLD_MS = 30 * 60 * 1000L
 
-        /** Stretches that ended longer ago are dropped: the insulin engine reads no further back. */
+        /** Stretches that ended longer ago are dropped: nothing reads further back. */
         const val KEEP_MS = 48 * 60 * 60 * 1000L
 
         private const val OPEN = Long.MAX_VALUE

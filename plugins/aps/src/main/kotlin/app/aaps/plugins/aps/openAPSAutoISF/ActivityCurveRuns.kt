@@ -9,10 +9,10 @@ import java.math.RoundingMode
 /**
  * What the activity curve gave the loop runs of the last two days, so that their ratios can be worked out again with
  * other settings ([ActivityCurve.applied]). The pools do not depend on the weights or the floor, which only turn them into
- * ratios: when one of these changes, the basal ratios the insulin engine counts the delivered basal against
- * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory) are worked out
- * again from these runs. At most one run per 5 minutes, the last, for two days and the run before them, as long as the
- * ratio histories keep theirs; kept in the preferences, so that they survive a restart.
+ * ratios: when one of these changes, the basal ratios (ActivityMultiplierHistory) and the ISF ratios of the Physical
+ * activity graph (ActivityCurveHistory) are worked out again from these runs. At most one run per 5 minutes, the last,
+ * for two days and the run before them, as long as the ratio histories keep theirs; kept in the preferences, so that
+ * they survive a restart.
  */
 internal class ActivityCurveRuns(private val preferences: Preferences) {
 

@@ -8,11 +8,11 @@ package app.aaps.core.interfaces.aps
  * runs until switched off ([OPEN_END]). Kept in the preferences (StringNonKey.SickDays) as [encode] writes it: the sick
  * days of the last two days and the one running, oldest first.
  *
- * The insulin engine counts the factor in force in the profile baseline over the whole sick period, the sick days that
- * follow each other with no time between ([periodStartAt]), so that changing the percentage of a running sick day, which
- * starts one at the new percentage that follows it, does not turn the insulin given for the one before into insulin on
- * board. A running sick period can be moved to have started earlier, as when the sickness began before the switch was
- * switched on ([withPeriodStart]): the insulin on board and what is worked out from it then count it from then on.
+ * An insulin model that counts the factor in its profile baseline counts the factor in force over the whole sick
+ * period, the sick days that follow each other with no time between ([periodStartAt]), so that changing the percentage
+ * of a running sick day, which starts one at the new percentage that follows it, does not turn the insulin given for the
+ * one before into insulin on board. A running sick period can be moved to have started earlier, as when the sickness
+ * began before the switch was switched on ([withPeriodStart]): what is worked out from it then counts it from then on.
  */
 data class SickDays(val days: List<SickDay>) {
 
@@ -94,7 +94,7 @@ data class SickDays(val days: List<SickDay>) {
         /** How far back a running sick period can be moved to have started ([withPeriodStart]): a day. */
         const val MAX_SINCE_MS = 24 * 60 * 60 * 1000L
 
-        /** Sick days that ended longer ago are dropped: the insulin engine reads no further back. */
+        /** Sick days that ended longer ago are dropped: nothing reads further back. */
         const val KEEP_MS = 48 * 60 * 60 * 1000L
 
         val NONE = SickDays(emptyList())
