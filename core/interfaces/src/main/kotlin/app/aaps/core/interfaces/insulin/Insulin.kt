@@ -9,6 +9,7 @@ interface Insulin : ConfigExportImport {
 
     enum class InsulinType(val value: Int) {
         UNKNOWN(-1),
+        OREF_LYUMJEV_U100_TRAFFIC_JAM(106), // Lyumjev Compartment Model (TsunamiIobEngine)
 
         // int FAST_ACTING_INSULIN = 0; // old model no longer available
         // int FAST_ACTING_INSULIN_PROLONGED = 1; // old model no longer available

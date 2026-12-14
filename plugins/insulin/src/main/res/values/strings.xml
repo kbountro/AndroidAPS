@@ -1,5 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Lyumjev Compartment Model -->
+    <string name="lyumjev_U100_Traffic_Jam">Lyumjev Compartment Model</string>
+    <string name="description_insulin_lyumjev_U100_Traffic_Jam">Experimental compartment model for Lyumjev U100: insulin at the infusion site absorbs from a shared depot, more slowly while more than 5 U wait there, then acts through plasma and effect stages over 8 hours.</string>
+    <string name="insulin_traffic_jam_speed_settings">Absorption Speed, New Site Speed and Ramp, Dose Interaction, CGM Lag, Pulse Size and Bolus Speed</string>
+    <string name="insulin_traffic_jam_speed_multiplier_title">Absorption Speed [x]</string>
+    <string name="insulin_traffic_jam_speed_multiplier_summary">How fast your infusion site absorbs insulin once it has settled. 1 is standard, 2 is twice as fast, 0.5 half as fast. Only absorption from the site changes, not how long insulin acts in serum. Default 1.</string>
+    <string name="insulin_traffic_jam_site_start_speed_title">New Site Speed [x]</string>
+    <string name="insulin_traffic_jam_site_start_speed_summary">How fast a new site absorbs right after a site change, compared with a settled site. It rises to full speed over New Site Ramp. Default 0.31, fitted to the pump studies the model is based on. 1 turns it off.</string>
+    <string name="insulin_traffic_jam_site_ramp_title">New Site Ramp [h]</string>
+    <string name="insulin_traffic_jam_site_ramp_summary">How many hours a new site takes to reach full speed, rising linearly from New Site Speed. Default 48 hours, the ramp New Site Speed is fitted for.</string>
+    <string name="insulin_traffic_jam_mixing_title">Dose Interaction [0-1]</string>
+    <string name="insulin_traffic_jam_mixing_summary">How much doses slow each other down when more than 5 U accumulate at the site. 1: all insulin at the site absorbs together, more slowly the more there is. 0: every dose absorbs on its own. Values in between mix the two. Default 1.</string>
+    <string name="insulin_traffic_jam_cgm_lag_title">CGM Lag [min]</string>
+    <string name="insulin_traffic_jam_pulse_size_title">Pulse Size [U]</string>
+    <string name="insulin_traffic_jam_pulse_size_summary">How much insulin your pump gives in one pulse during a bolus. Default 0.05 U.</string>
+    <string name="insulin_traffic_jam_bolus_speed_title">Bolus Speed [U/min]</string>
+    <string name="insulin_traffic_jam_bolus_speed_summary">How fast your pump gives a bolus. Default 1.5 U/min.</string>
+    <string name="insulin_traffic_jam_cgm_lag_summary">How many minutes your CGM lags behind your blood glucose. Default 8 minutes. 0 turns it off.</string>
+
     <!-- Insulin -->
     <string name="lyumjev">Lyumjev</string>
     <string name="description_insulin_rapid">Insulin preset for Humalog and NovoRapid / NovoLog</string>

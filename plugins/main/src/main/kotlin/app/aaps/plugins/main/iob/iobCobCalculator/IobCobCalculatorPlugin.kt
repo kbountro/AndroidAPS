@@ -60,6 +60,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlin.math.max
 import kotlin.math.min
@@ -79,7 +80,11 @@ class IobCobCalculatorPlugin @Inject constructor(
     private val overviewData: OverviewData,
     private val calculationWorkflow: CalculationWorkflow,
     private val decimalFormatter: DecimalFormatter,
-    private val processedTbrEbData: ProcessedTbrEbData
+    private val processedTbrEbData: ProcessedTbrEbData,
+    // Resolves to the Tsunami-aware IobCobCalculator (see TsunamiAwareIobCobCalculator) once Dagger
+    // finishes building the graph; null only for the standalone instance HistoryBrowserData builds
+    // directly (bypassing DI), which falls back to using this plugin's own calculations.
+    private val iobCobCalculatorProvider: Provider<IobCobCalculator>? = null
 ) : PluginBase(
     PluginDescription()
         .mainType(PluginType.GENERAL)
@@ -99,6 +104,8 @@ class IobCobCalculatorPlugin @Inject constructor(
 
     private val dataLock = Any()
     private var thread: Thread? = null
+
+    private fun activeIobCobCalculator(): IobCobCalculator = iobCobCalculatorProvider?.get() ?: this
 
     override fun onStart() {
         super.onStart()
@@ -129,7 +136,20 @@ class IobCobCalculatorPlugin @Inject constructor(
                                event.isChanged(DoubleKey.AbsorptionCutOff.key) ||
                                event.isChanged(DoubleKey.AutosensMax.key) ||
                                event.isChanged(DoubleKey.AutosensMin.key) ||
-                               event.isChanged(IntKey.InsulinOrefPeak.key)
+                               event.isChanged(IntKey.InsulinOrefPeak.key) ||
+                               // The Traffic Jam/Pool Compartment engine (TsunamiIobEngineImpl) caches
+                               // simulated results per timestamp across calls - unlike the stock
+                               // per-call calculators, a change to any of these inputs needs an
+                               // explicit cache invalidation here or it keeps serving pre-computed,
+                               // now-stale results until something else happens to clear the cache.
+                               event.isChanged(DoubleKey.InsulinTrafficJamSpeedMultiplier.key) ||
+                               event.isChanged(DoubleKey.InsulinTrafficJamSiteStartSpeed.key) ||
+                               event.isChanged(DoubleKey.InsulinTrafficJamSiteRamp.key) ||
+                               event.isChanged(DoubleKey.InsulinTrafficJamMixing.key) ||
+                               event.isChanged(DoubleKey.InsulinTrafficJamCgmLag.key) ||
+                               event.isChanged(DoubleKey.InsulinTrafficJamPulseSize.key) ||
+                               event.isChanged(DoubleKey.InsulinTrafficJamBolusSpeed.key) ||
+                               event.isChanged(DoubleKey.ApsAmaBolusSnoozeDivisor.key)
                            ) {
                                resetDataAndRunCalculation("onEventPreferenceChange", event)
                            }
@@ -139,7 +159,7 @@ class IobCobCalculatorPlugin @Inject constructor(
                            }
                            if (event.isChanged(IntNonKey.RangeToDisplay.key)) {
                                overviewData.initRange()
-                               calculationWorkflow.runOnScaleChanged(this, overviewData)
+                               calculationWorkflow.runOnScaleChanged(activeIobCobCalculator(), overviewData)
                                rxBus.send(EventNewHistoryData(0, false))
                            }
                        }, fabricPrivacy::logException)
@@ -163,7 +183,7 @@ class IobCobCalculatorPlugin @Inject constructor(
                 {
                     calculationWorkflow.runCalculation(
                         CalculationWorkflow.MAIN_CALCULATION,
-                        this,
+                        activeIobCobCalculator(),
                         overviewData,
                         "onEventAppInitialized",
                         System.currentTimeMillis(),
@@ -189,7 +209,7 @@ class IobCobCalculatorPlugin @Inject constructor(
         ads.reset()
         calculationWorkflow.runCalculation(
             job = CalculationWorkflow.MAIN_CALCULATION,
-            iobCobCalculator = this,
+            iobCobCalculator = activeIobCobCalculator(),
             overviewData = overviewData,
             reason = reason,
             end = System.currentTimeMillis(),
@@ -488,7 +508,7 @@ class IobCobCalculatorPlugin @Inject constructor(
         }
         calculationWorkflow.runCalculation(
             job = CalculationWorkflow.MAIN_CALCULATION,
-            iobCobCalculator = this,
+            iobCobCalculator = activeIobCobCalculator(),
             overviewData = overviewData,
             reason = event.javaClass.simpleName,
             end = System.currentTimeMillis(),
