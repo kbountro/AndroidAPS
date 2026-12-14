@@ -34,7 +34,7 @@ interface APS : ConfigExportImport {
 
     /**
      * Does APS apply sick days ([SickDays]): the basal rate times the running sick day's factor, the ISF and the carb
-     * ratio divided by it? An insulin model that counts the factor in its profile baseline does so only then.
+     * ratio divided by it? The insulin engine counts the factor in the profile baseline only then.
      * @return true if yes
      */
     fun supportsSickDays(): Boolean = false

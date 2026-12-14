@@ -464,6 +464,55 @@ percentage again continues it. A switch to another profile, and a profile switch
 baseline as before: only the percentage is left out, once it has ended. This acts in the Lyumjev Compartment Model
 only; the stock calculator used by the other insulin models is unchanged.
 
+## Sick days
+
+A sick day changes the insulin need by a percentage, as a profile switch percentage does, without being
+one: a temporary profile switch can still go on top of it, and when that switch ends the sick day still
+runs. It has a switch of its own at the bottom of the profile page (the Local Profile tab), with its
+percentage beside it: from 50 to 250% in steps of 5, 120% unless set otherwise, so a stomach bug can lower
+the need as well. Switched on, the sick day runs from then on until switched off; it does not end by
+itself, and a notice on the home screen names it, and since when, for as long as it runs. The loop's log
+names it too. The page under protection keeps the switch behind it as well.
+
+While a sick day runs, "Sick since" beside the switch shows when its sick period started, and tapping it
+moves that start, to an earlier time when the sickness began before it was switched on: the last time the
+clock showed the time picked, today or yesterday, a day back at most, and not before a sick day switched
+off earlier ended (picked earlier, it starts as that one ended and the two make one period). The insulin
+on board, the carbs on board, autosens and the graphs are then worked out again from that time, as if the
+sick day had run since: the basal the loop gave since then counts against the higher need, so the part of
+it still acting shows as missing insulin (negative IOB) and the loop makes it up, and the carb ratio and
+ISF of those hours are divided by the factor. What the loop gave then stays as it was. On a 1 U/h
+profile at 130%, with the profile rate delivered all along, moving the start 2 hours back makes up 0.39 U,
+4 hours back 0.47 U, and 7 hours back or more 0.49 U: basal given longer ago has done its work, so going
+further back changes only the carbs and the graphs.
+
+While a sick day runs, AutoISF takes:
+
+- the basal rate times its factor, and with it the limits that follow the basal rate (the maximum safe
+  temp basal and the largest SMB);
+- the ISF and the carb ratio divided by it, through the profile, so the loop, the bolus wizard and the
+  carbs on board all take them, as from a percentage (the bolus wizard's ISF is AutoISF's average of the
+  last 24 hours, which follows a sick day as it follows a percentage);
+- iobTH times it, as the profile switch percentage.
+
+A profile switch's percentage multiplies on top: an 80% switch for a workout on a 130% sick day gives
+104%, and 130% again when the switch ends. The pump's own basal rate stays the profile's; the loop gives
+the sick day's share as temp basals, so the sick day acts while the loop runs closed. For the same
+reason the loop sets a neutral temp basal at the sick day's rate rather than cancelling the temp, also
+on a pump set to skip neutral temps (Medtronic's setting), while a sick day runs. The activity curve's
+effort part stays the same share of the basal rate, since basal x ISF does not change.
+
+The Lyumjev Compartment Model counts the factor in the profile baseline as it counts a profile switch
+percentage: while the sick day runs, the extra basal the loop gives for it is not insulin on board, and
+once it has been switched off, the insulin it added and is still on board is. A new percentage set while
+the sick day runs starts a sick day at it that follows the one before, and the two make one sick period,
+over which the factor in force counts: changing the percentage does not turn what was given before into
+insulin on board. Raised, the earlier hours fall short of the new need and show as negative insulin on
+board; lowered, their extra shows as insulin on board. Switching it off ends the period. Sick days need
+AutoISF: with another APS the switch cannot be switched on (one running can still be switched off), and
+the engine leaves a running one out. They are kept in the preferences for two days (`SickDays`), the
+percentage for the next one beside them.
+
 ## The activity monitor's multiplier on the profile basal
 
 AutoISF's activity monitor multiplies the profile basal rate: below 1 during and after activity (the
@@ -488,137 +537,13 @@ used by the other insulin models is unchanged. When a weight of the activity cur
 the record is worked out again with the new values (see
 [A changed weight or floor reworks the last two days](#a-changed-weight-or-floor-reworks-the-last-two-days)).
 
-## Real multi-dose behavior
-
-![Real 12-dose cascade replay: Pool Compartment vs TsunamiMods vs conventional Tsunami](traffic_jam_cascade.svg)
-
-(Numbers in this section are for the depot-only version's constants.) Replaying a real 6.85U/12-SMB sequence from an actual device log (each fork's own
-crowding mechanism included — this fork's pooled-depot rate, TsunamiMods' pooled-SC
-time-warp) against the plain Tsunami model as a reference: this fork reaches a peak gap of
-0.654U (9.6% of the total dose delivered) around 3.3h into the sequence, versus 0.557U
-(8.1%) for TsunamiMods over the same replay. Both forks report meaningfully more IOB than
-plain Tsunami would during a run of stacked SMBs; this fork's gap is still the larger of
-the two, though the earlier widened refit brought it much closer to TsunamiMods' own
-(previously 13.7% before that refit). Neither gap should be closed by preemptively raising
-basal — it reflects the crowding model doing its job, not an error — but it's worth
-knowing which fork is the gentler transition if switching between them.
-
-# AndroidAPS with autoISF
-* For documentation about AndroidAPS without autoISF, check the wiki:
-  https://androidaps.readthedocs.io
-* Everyone who’s been looping with AndroidAPS needs to fill out the form after 3 days of looping
-  https://docs.google.com/forms/d/14KcMjlINPMJHVt28MDRupa4sz4DDIooI4SrW0P3HSN8/viewform?c=0&w=1
-
-## What is autoISF?
-AutoISF adds more power to the algorithm used in AndroidAPS by adjusting the insulin sensitivity
-based on different scenarios (e.g. high BG, accelerating/decelerating BG, BG plateau). 
-autoISF has many different settings to fine-tune these adjustments.
-However, it is important to start with well-tested basal rate and settings for insulin sensitivity 
-and carb ratios.
-
-## Where to find documentation about autoISF
-* Please visit ga-zelle’s repository [GitHub - ga-zelle/autoISF](https://github.com/ga-zelle/autoISF/tree/A3.4.0.0_ai3.2.0).
-* The [**Quick Guide (bzw. Kurzanleitung)**](https://github.com/ga-zelle/autoISF/blob/A3.4.0.0_ai3.2.0/autoISF3.2.0_Quick_Guide.pdf) provides an overview of autoISF and its features
-
-
-## Why do I get AutoISF here and not at ga-zelle's Repo?
-* The vast majority of the AutoISF design and development effort was done by
-  [ga-zelle](https://github.com/ga-zelle) with support from
-  [swissalpine](https://github.com/swissalpine), [claudi](https://github.com/lutzlukesch),
-  [BerNie](https://github.com/bherpichb), [mountrcg](https://github.com/mountrcg),
-  [Bjr](https://github.com/blaqone), [Gohtraw](https://github.com/Gohtraw),
-  [Koelewij](https://github.com/koelewij) and [myself](https://github.com/T-o-b-i-a-s).
-* This repository here was created to provide a stable version of AndroidAPS with the current 
-  autoISF extensions already integrated to simplify the build process.
-* This branch https://github.com/T-o-b-i-a-s/AndroidAPS/tree/3.4.2.1+aisf3.2.0 uses
-  [AndroidAPS 3.4.2.1](https://github.com/nightscout/AndroidAPS/releases/tag/3.4.2.1)
-  from the official [Nightscout AndroidAPS](https://github.com/nightscout/AndroidAPS)
-  repo as a base and adds autoISF 3.2.0 to it.
-
-## What's new in autoISF Version 3.2.0 when compared to AutoISF 3.1.0
-* Allows to plot the fitted parabola on the main screen in the main graph
-  to visualize it and compare it against the other predictions
-* Allows to plot the autoISF factors on the main screen in the subgraphs
-  to visualize it and compare their individual contributions
-* Allows to plot the effective IobTH on the main screen in a subgraph
-  and visualize it and compare it against IOB and COB
-* In the AAPS Client allow to show the script debug from the main app
-  to understand what happend in the last loop and the reasons
-
-## Why was autoISF not added to the current AndroidAPS "master" version 3.4.2.1?
-* With AndroidAPS 3.3, autoISF was introduced as a plugin, but can only be enabled in dev mode
-* The version available here makes the latest 3.2.0 version of autoISF available even without 
-  dev mode
-
-# Additions in this fork
-
-This fork replaces AutoISF's step-based activity detection with a physiological activity curve, and adds
-a sick-day percentage with a switch of its own on the profile page.
-
-## Sick days
-
-A sick day changes the insulin need by a percentage, as a profile switch percentage does, without being
-one: a temporary profile switch can still go on top of it, and when that switch ends the sick day still
-runs. It has a switch of its own at the bottom of the profile page (the Local Profile tab), with its
-percentage beside it: from 50 to 250% in steps of 5, 120% unless set otherwise, so a stomach bug can lower
-the need as well. Switched on, the sick day runs from then on until switched off; it does not end by
-itself, and a notice on the home screen names it, and since when, for as long as it runs. The loop's log
-names it too. The page under protection keeps the switch behind it as well.
-
-While a sick day runs, "Sick since" beside the switch shows when its sick period started, and tapping it
-moves that start, to an earlier time when the sickness began before it was switched on: the last time the
-clock showed the time picked, today or yesterday, a day back at most, and not before a sick day switched
-off earlier ended (picked earlier, it starts as that one ended and the two make one period). The carbs
-on board, autosens and the graphs are then worked out again from that time, as if the sick day had run
-since: the carb ratio and ISF of those hours are divided by the factor. What the loop gave then stays as
-it was.
-
-With the Lyumjev Compartment Model the insulin on board is worked out again too: the basal the loop gave
-since then counts against the higher need, so the part of it still acting shows as missing insulin
-(negative IOB) and the loop makes it up. On a 1 U/h profile at 130%, with the profile rate delivered all
-along, moving the start 2 hours back makes up 0.39 U, 4 hours back 0.47 U, and 7 hours back or more
-0.49 U: basal given longer ago has done its work, so going further back changes only the carbs and the
-graphs.
-
-While a sick day runs, AutoISF takes:
-
-- the basal rate times its factor, and with it the limits that follow the basal rate (the maximum safe
-  temp basal and the largest SMB);
-- the ISF and the carb ratio divided by it, through the profile, so the loop, the bolus wizard and the
-  carbs on board all take them, as from a percentage (the bolus wizard's ISF is AutoISF's average of the
-  last 24 hours, which follows a sick day as it follows a percentage);
-- iobTH times it, as the profile switch percentage.
-
-A profile switch's percentage multiplies on top: an 80% switch for a workout on a 130% sick day gives
-104%, and 130% again when the switch ends. The pump's own basal rate stays the profile's; the loop gives
-the sick day's share as temp basals, so the sick day acts while the loop runs closed. For the same
-reason the loop sets a neutral temp basal at the sick day's rate rather than cancelling the temp, also
-on a pump set to skip neutral temps (Medtronic's setting), while a sick day runs. The activity curve's
-effort part stays the same share of the basal rate, since basal x ISF does not change.
-
-AAPS's insulin calculator counts the insulin on board against the profile's basal rate, so the extra
-basal the loop gives while a sick day runs counts as insulin on board, as a temp basal above the profile
-rate does. A new percentage set while the sick day runs starts a sick day at it that follows the one
-before, and the two make one sick period; switching it off ends the period. Sick days need AutoISF: with
-another APS the switch cannot be switched on (one running can still be switched off). They are kept in
-the preferences for two days (`SickDays`), the percentage for the next one beside them.
-
-The Lyumjev Compartment Model counts the factor in its profile baseline instead, as it counts a profile
-switch percentage: while the sick day runs, the extra basal the loop gives for it is not insulin on
-board, and once it has been switched off, the insulin it added and is still on board is. Over a sick
-period the factor in force counts: changing the percentage does not turn what was given before into
-insulin on board. Raised, the earlier hours fall short of the new need and show as negative insulin on
-board; lowered, their extra shows as insulin on board. With another APS it leaves a running sick day
-out.
-
 ## The activity curve
 
 AutoISF's activity monitor turns the phone's steps into two ratios, the basal ratio (basal x ratio) and
 the ISF ratio (the ISF divided and iobTH multiplied by it, the curve's recovery part, see below), with a
 continuous curve built from exercise physiology (`ActivityCurve` in plugins/aps), in place of its two
 steps (0.7, or 0.85, while the last 5 to 60 minutes held enough steps, and 1 again as soon as they did
-not). With the Lyumjev Compartment Model the basal it takes off is not given back when it fades (see the end
-of this section).
+not). The basal it takes off is not given back when it fades (see the end of this section).
 
 Every minute of steps gives an intensity, the metabolic rate above rest in units of the vigorous
 threshold: 0 up to 40 steps/min (incidental and sporadic stepping in
@@ -857,16 +782,16 @@ in the preferences for two days, at most one run per 5 minutes, the last): the p
 rate cleared then (basal x ISF, for the effort part), and the ratio the monitor set where the curve gave
 none (inactivity's, or 1), or that it set none at all (switched off, or a temp target set the ratio
 instead). When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
-two days (`ActivityMultiplierHistory`, which the Lyumjev Compartment Model counts the delivered basal
-against) and the ISF ratios (the graph's) are worked out again from those runs with the new values, as
-the loop would have set them, by the same rule the loop decides with. Then all that is worked out from
-them is calculated again from the first of those runs, a few seconds after the change, so the Physical
-activity graph shows the two days as the new values would have had them. With the Lyumjev Compartment Model
-the insulin on board is calculated again too, and the basal held back over them counts against the new
-ratios: a higher weight or a lower floor counts more of the basal delivered then as insulin on board (the
-body needed less of it), a lower weight or a higher floor less.
-What the loop decided then stays as it was. The worked-out ratios change every 5 minutes, at the runs
-kept, where the loop's own record changes with every run.
+two days (`ActivityMultiplierHistory`, which the IOB counts the delivered basal against) and the ISF
+ratios (the graph's) are worked out again from those runs with the new values, as the loop would have
+set them, by the same rule the loop decides with. Then the insulin on board and all that is worked out
+from it (autosens, carbs on board, the graphs) are calculated again from the first of those runs, a
+few seconds after the change. So the Physical activity graph shows the two days as the new values would
+have had them, and the basal held back over them counts against the new ratios: a higher weight or a
+lower floor counts more of the basal delivered then as insulin on board (the body needed less of it), a
+lower weight or a higher floor less. What the loop decided then stays as it was; only how it is counted
+now changes. The worked-out ratios change every 5 minutes, at the runs kept, where the loop's own record
+changes with every run.
 
 For the time before this version recorded its first run, the runs are worked out once per app start
 from the stored step counts, as the graph's ISF ratio is (above): spread evenly over each 5 minutes,
@@ -903,77 +828,17 @@ It covers what the curve took off, with this insulin model:
 To check it: during a walk, with the loop delivering the lowered rate, the basal part of the insulin on
 board (tap IOB on the home screen) stays near 0 instead of going negative.
 
-# Building
-## How to build this branch within the Browser (Github Actions)
-1. Sign in to Github, or [create a new Github Account](https://github.com/signup) if you do not 
-   have one yet
-2. Create a fork of this repo in your own account by pressing the "Fork" button. When asked, click
-   the checkbox to "Copy the `3.4.2.1+aisf3.2.0` branch only".
-   If you get the error message "No available destinations to fork this repository.", 
-   you probably already have a fork of AndroidAPS. Github does not allow two forks of the same 
-   base repository. You now have two options: 
-   * __Simple__: If you do not know how to use the `git` command line tool and forking this repo does not
-     work, you can create a clone of a [forkable copy of this repo](https://github.com/T-o-b-i-a-s/AndroidAPS-autoisf-clonable), 
-     however you will then need to create your Github repository secrets again for this repo to be 
-     able to use the browser build.
-   * __Advanced__: If you are familiar with the `git` command line tool on your PC, you can use it to add this
-     repository as a second remote, checkout this branch locally and push it to your already
-     existing AndroidAPS repository. This will allow to reuse any existing Github repository secrets
-     already created for using the browser build functionality for the official AndroidAPS version.
-3. If you have never used the browser build before or you have used the forkable copy to create 
-   your fork, now follow the [preparation steps](https://androidaps.readthedocs.io/de/latest/SettingUpAaps/BrowserBuild.html#preparation-steps) 
-   to create secrets within your forked autoisf Repository. Make sure the secrets are created within 
-   the repository that contains this autoisf branch. This is a one time step to setup the browser
-   build and can be skipped if you already did it earlier. 
-4. Now start the browser build using the Github Action 
-   [aaps-ci](https://androidaps.readthedocs.io/de/latest/SettingUpAaps/BrowserBuild.html#aaps-ci-github-actions-to-build-the-aaps-apk). 
-   At the moment when the description asks you to select the "master" branch, make sure to
-   select this branch "3.4.2.1+aisf3.2.0" when setting the parameters to really create AndroidAPS
-   with autoISF included.
-5. After the build is completed, you can download the APK from your Google Drive that was used when
-   setting up the Github repository secrets in step 3 
+## Real multi-dose behavior
 
-## How to build this branch in Android Studio
-1. Get the latest version of Android Studio
-2. Close any currently open projects in Android Studio
-3. Create a new project by using the "Get from VCS" button to tell it to retrieve the source from a
-   remote version control system
-4. Use the url of this repository as a source (https://github.com/T-o-b-i-a-s/AndroidAPS.git). 
-   Do **NOT** append any branch name or version number or other path, **just use the URL as 
-   shown above**!
-5. Now wait until Android has completed any initialization activities. As always deny any requests to upgrade Gradle. A "Gradle sync" might however be necessary.
-6. Android Studio now shows the name of the current branch on the upper left within the title bar.
-  * This will often be `master`, which contains a version of AndroidAPS without autoISF, 
-    do **not** use the `master` branch
-  * If it is not already selected, switch to the branch you want to build by clicking on the branch
-    name, choosing "show more" under "Remote branches" and look for the name of
-    the branch with an "origin/" prefix: e.g. `origin/3.4.2.1+aisf3.2.0`. Left-click that name and
-    select "Checkout". 
-7. The system will now create a local branch with the same name as the remote branch and switch to that branch, which is indicated by the name of
-   the branch being shown in the upper right corner
-8. You can now build the APK with Build -> Generate signed Bundle / APK
-9. If you get an error about an incompatible JVM or Java Version, read the troubleshooting section within the official
-   [AndroidAPS documentation](https://androidaps.readthedocs.io/en/latest/GettingHelp/TroubleshootingAndroidStudio.html#incompatible-gradle-jvm)
-10. In case of any error messages during the build, try to first run a "Clean build" by selecting
-    Build -> Clean to remove any remnants from previous builds and then start the APK build again.
-11. If you experience recurring problems with building the APK, as a last resort consider to
-    delete your current Android Studio completely, reinstall the most recent version and clone
-    this repo into a new directory on your computer (different than the one you have used before).
+![Real 12-dose cascade replay: Pool Compartment vs TsunamiMods vs conventional Tsunami](traffic_jam_cascade.svg)
 
-### What can I do if the build does not work?
-* Follow the instructions exactly as described. Carefully re-read all previous and the failing 
-  step and try to start from scratch.
-* Make sure you used "https://github.com/T-o-b-i-a-s/AndroidAPS.git" as the URL to "Get from VCS" 
-  and none including the branch or version name
-* If you have problems understanding English and need a translation, consider using an automatic
-  translation tool such as https://www.deepl.com where you have to copy and paste the english text
-  to get it translated or use [Google Translate](https://github-com.translate.goog/T-o-b-i-a-s/AndroidAPS?_x_tr_sl=en&_x_tr_tl=de&_x_tr_hl=de&_x_tr_pto=wapp)
-  to automatically translate the whole page (target language is set to German in this example, but can be changed at the top).
-
-General remark:
-If you have been working with older AndroidAPS versions (2.x, 3.0, 3.1, 3.2, 3.3) before and this is the first time you build a 3.4 version,
-please first build and run the regular AndroidAPS 3.4.x version from
-https://github.com/nightscout/AndroidAPS and double-check that this works fine.
-Only then upgrade to the version including autoISF.
-
-For questions or feedback, please contact us at https://de.loopercommunity.org/t/woher-wie-autoisf/
+(Numbers in this section are for the depot-only version's constants.) Replaying a real 6.85U/12-SMB sequence from an actual device log (each fork's own
+crowding mechanism included — this fork's pooled-depot rate, TsunamiMods' pooled-SC
+time-warp) against the plain Tsunami model as a reference: this fork reaches a peak gap of
+0.654U (9.6% of the total dose delivered) around 3.3h into the sequence, versus 0.557U
+(8.1%) for TsunamiMods over the same replay. Both forks report meaningfully more IOB than
+plain Tsunami would during a run of stacked SMBs; this fork's gap is still the larger of
+the two, though the earlier widened refit brought it much closer to TsunamiMods' own
+(previously 13.7% before that refit). Neither gap should be closed by preemptively raising
+basal — it reflects the crowding model doing its job, not an error — but it's worth
+knowing which fork is the gentler transition if switching between them.

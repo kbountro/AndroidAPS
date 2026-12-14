@@ -661,10 +661,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             aapsLogger.debug(LTag.APS, "Result: $it")
             rxBus.send(EventAPSCalculationFinished())
         }
-        // Record the multiplier the activity monitor put on the profile basal rate (ActivityMultiplierHistory), for the
-        // Physical activity graph and for an insulin model that keeps counting this time's basal against the profile basal
-        // the loop knew: the activity ratio whenever determine_basal applied it, for activity or inactivity, unless a
-        // high or low temp target set the ratio instead.
+        // Record the multiplier the activity monitor put on the profile basal rate (ActivityMultiplierHistory), so that
+        // the insulin engine keeps counting this time's basal against the profile basal the loop knew: the activity
+        // ratio whenever determine_basal applied it, for activity or inactivity, unless a high or low temp target set
+        // the ratio instead.
         val ttTarget = (oapsProfile.min_bg + oapsProfile.max_bg) / 2
         val tempTargetSetsRatio = oapsProfile.temptargetSet &&
             (((oapsProfile.exercise_mode || oapsProfile.high_temptarget_raises_sensitivity) && ttTarget > normalTarget) ||
@@ -927,10 +927,11 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     /**
      * Works the last two days of activity ratios out again with the settings in force now, from what the activity curve
-     * gave each loop run ([activityCurveRuns]): the basal ratios (ActivityMultiplierHistory) and the ISF ratios of the
-     * Physical activity graph (ActivityCurveHistory), as the loop would have set them with these settings. The insulin on
-     * board, the graphs and all that is worked out from them are then calculated again from the first of these runs on.
-     * Called when a weight or the floor changes; what the loop decided then stays as it was.
+     * gave each loop run ([activityCurveRuns]): the basal ratios the insulin engine counts the delivered basal against
+     * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory), as the loop
+     * would have set them with these settings. The insulin on board, the graphs and all that is worked out from them are
+     * then calculated again from the first of these runs on. Called when a weight or the floor changes; what the loop
+     * decided then stays as it was.
      */
     internal fun recomputeActivityHistory() {
         val settings = activitySettings()
