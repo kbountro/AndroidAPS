@@ -20,9 +20,9 @@
     <string name="lyumjev_U100_PD">Lyumjev U100 (Tsunami)</string>
     <string name="description_insulin_lyumjev_U100_PD">Glucodynamic model for Lyumjev U100 (standard concentration); This model automatically adjusts the duration of insulin action (DIA).</string>
 
-    <!-- NEW: Traffic Jam Model -->
-    <string name="lyumjev_U100_Traffic_Jam">Lyumjev U100 (Tsunami Traffic Jam)</string>
-    <string name="description_insulin_lyumjev_U100_Traffic_Jam">Experimental Traffic Jam Glucodynamic model. Uses a unified 8-hour analytic depot pool to calculate dynamic Subcutaneous accumulation.</string>
+    <!-- Lyumjev Compartment Model (formerly Traffic Jam) -->
+    <string name="lyumjev_U100_Traffic_Jam">Lyumjev Compartment Model</string>
+    <string name="description_insulin_lyumjev_U100_Traffic_Jam">Experimental compartment model for Lyumjev U100: insulin at the infusion site absorbs from a shared depot, more slowly while more than 5 U wait there, then acts through plasma and effect stages over 8 hours.</string>
     <string name="insulin_traffic_jam_speed_settings">Absorption Speed, New Site Speed and Ramp, Dose Interaction, CGM Lag, Pulse Size and Bolus Speed</string>
     <string name="insulin_traffic_jam_speed_multiplier_title">Absorption Speed [x]</string>
     <string name="insulin_traffic_jam_speed_multiplier_summary">How fast your infusion site absorbs insulin once it has settled. 1 is standard, 2 is twice as fast, 0.5 half as fast. Only absorption from the site changes, not how long insulin acts in serum. Default 1.</string>

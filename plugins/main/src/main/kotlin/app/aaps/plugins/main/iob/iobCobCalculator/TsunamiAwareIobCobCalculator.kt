@@ -23,8 +23,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Routes IOB/COB calculation to the "Traffic Jam" Tsunami engine when it is the active
- * insulin model, and to the stock, unmodified [IobCobCalculatorPlugin] otherwise. This is
+ * Routes IOB/COB calculation to the Lyumjev Compartment Model's engine ("Traffic Jam" in the
+ * code) when it is the active insulin model, and to the stock, unmodified [IobCobCalculatorPlugin] otherwise. This is
  * the only place that knows both paths exist - [IobCobCalculatorPlugin] itself stays a
  * plain, untouched fallback calculator.
  *

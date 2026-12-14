@@ -32,7 +32,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * "Traffic Jam" IOB engine backing [Insulin.InsulinType.OREF_LYUMJEV_U100_TRAFFIC_JAM].
+ * IOB engine of the Lyumjev Compartment Model ("Traffic Jam" in the code), backing
+ * [Insulin.InsulinType.OREF_LYUMJEV_U100_TRAFFIC_JAM].
  *
  * Models a shared subcutaneous depot as a small, continuously-evolving pool of linear
  * (first-order) compartments - not one independent closed-form curve per dose. Every dose

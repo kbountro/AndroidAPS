@@ -1,11 +1,11 @@
-# Traffic Jam insulin model (this fork: Pool Compartment)
+# Lyumjev Compartment Model
 
-This is the "Lyumjev U100 (Tsunami Traffic Jam)" insulin model, built around one idea: insulin sitting under the skin doesn't all absorb at the same fixed speed. The more of it there is, the slower it is absorbed, and a new dose slows the absorption of all insulin still waiting, not just its own. Fitted to serum insulin from two pump studies, that happens while more than about 5U in all waits under the skin: below that the site absorbs at one top speed however much it holds, so doses slow each other only when together they keep more than 5U there. A large bolus does; SMBs and basal on their own rarely add up to that much.
+This is the "Lyumjev Compartment Model" insulin plugin (formerly "Lyumjev U100 (Tsunami Traffic Jam)"), built around one idea: insulin sitting under the skin doesn't all absorb at the same fixed speed. The more of it there is, the slower it is absorbed, and a new dose slows the absorption of all insulin still waiting, not just its own. Fitted to serum insulin from two pump studies, that happens while more than about 5U in all waits under the skin: below that the site absorbs at one top speed however much it holds, so doses slow each other only when together they keep more than 5U there. A large bolus does; SMBs and basal on their own rarely add up to that much.
 
 There's another implementation of this idea on branch `AAPS_dev_TsunamiMods` (one curve
 per dose, rather than the shared tanks below) — see its own README. The present method tackles the problem of activity curve's discontinuity: here activity never jumps, neither when a dose is given nor when the rates are re-evaluated (see below).
 
-Traffic Jam is inspired by piecycle's Tsunami PD model (https://github.com/piecycle/tsunami), which adapts the absorption rate based solely on the individual dose. This branch started as an expansion of that model, but the target curve itself has since changed: the absorption constants are fitted to serum insulin from two pump studies, not to clamp activity curves, and the effect stage comes from a study that measured serum insulin and blood glucose together after correction boluses (see "Absorption rates and the fit"). On a settled pump site the depot's half-life is 10.4 minutes with up to 5U in it, so most of a dose's timing comes from its time in the blood (half-life 49.6 minutes); the delay to its effect is short (2.5 minutes), and crowding acts only while more than 5U waits at the site, adding minutes. A lone 1U bolus's activity peaks at 45 minutes with the default 8-minute CGM lag (34 without), and 1 - IOB/dose reaches 0.9 after 194 minutes (186 without).
+The model is inspired by piecycle's Tsunami PD model (https://github.com/piecycle/tsunami), which adapts the absorption rate based solely on the individual dose. This branch started as an expansion of that model, but the target curve itself has since changed: the absorption constants are fitted to serum insulin from two pump studies, not to clamp activity curves, and the effect stage comes from a study that measured serum insulin and blood glucose together after correction boluses (see "Absorption rates and the fit"). On a settled pump site the depot's half-life is 10.4 minutes with up to 5U in it, so most of a dose's timing comes from its time in the blood (half-life 49.6 minutes); the delay to its effect is short (2.5 minutes), and crowding acts only while more than 5U waits at the site, adding minutes. A lone 1U bolus's activity peaks at 45 minutes with the default 8-minute CGM lag (34 without), and 1 - IOB/dose reaches 0.9 after 194 minutes (186 without).
 
 This fork also replaces AutoISF's step-based activity detection with a physiological activity curve,
 and the basal it takes off during and after activity is not given back when it fades: see
@@ -461,8 +461,8 @@ Stock AAPS counts basal against the rate times the percentage in force at the ti
 insulin never shows as IOB, not even after it has ended while that insulin is still acting. A
 percentage's run is the stretch of minutes up to that time with the same percentage, so setting the same
 percentage again continues it. A switch to another profile, and a profile switch's time shift, set the
-baseline as before: only the percentage is left out, once it has ended. This acts in the Traffic Jam
-engine only; the stock calculator used by the other insulin models is unchanged.
+baseline as before: only the percentage is left out, once it has ended. This acts in the Lyumjev Compartment Model
+only; the stock calculator used by the other insulin models is unchanged.
 
 ## The activity monitor's multiplier on the profile basal
 
@@ -483,7 +483,7 @@ delivered basal counts against it whatever the loop chose to deliver: the hour a
 and after it; a 20-minute zero temp inside it leaves the 0.7 U/h it withheld for those 20 minutes
 (-0.24 U); a loop that delivered the plain profile rate anyway shows the 0.3 U/h above the lowered
 profile basal as insulin on board (+0.30 U). The future minutes of the IOB arrays and of the zero-temp
-projection keep the plain profile rate. This acts in the Traffic Jam engine only; the stock calculator
+projection keep the plain profile rate. This acts in the Lyumjev Compartment Model only; the stock calculator
 used by the other insulin models is unchanged. When a weight of the activity curve or its floor changes,
 the record is worked out again with the new values (see
 [A changed weight or floor reworks the last two days](#a-changed-weight-or-floor-reworks-the-last-two-days)).
@@ -573,7 +573,7 @@ on board, autosens and the graphs are then worked out again from that time, as i
 since: the carb ratio and ISF of those hours are divided by the factor. What the loop gave then stays as
 it was.
 
-With the Traffic Jam engine the insulin on board is worked out again too: the basal the loop gave
+With the Lyumjev Compartment Model the insulin on board is worked out again too: the basal the loop gave
 since then counts against the higher need, so the part of it still acting shows as missing insulin
 (negative IOB) and the loop makes it up. On a 1 U/h profile at 130%, with the profile rate delivered all
 along, moving the start 2 hours back makes up 0.39 U, 4 hours back 0.47 U, and 7 hours back or more
@@ -603,7 +603,7 @@ before, and the two make one sick period; switching it off ends the period. Sick
 another APS the switch cannot be switched on (one running can still be switched off). They are kept in
 the preferences for two days (`SickDays`), the percentage for the next one beside them.
 
-The Traffic Jam engine counts the factor in its profile baseline instead, as it counts a profile
+The Lyumjev Compartment Model counts the factor in its profile baseline instead, as it counts a profile
 switch percentage: while the sick day runs, the extra basal the loop gives for it is not insulin on
 board, and once it has been switched off, the insulin it added and is still on board is. Over a sick
 period the factor in force counts: changing the percentage does not turn what was given before into
@@ -617,7 +617,7 @@ AutoISF's activity monitor turns the phone's steps into two ratios, the basal ra
 the ISF ratio (the ISF divided and iobTH multiplied by it, the curve's recovery part, see below), with a
 continuous curve built from exercise physiology (`ActivityCurve` in plugins/aps), in place of its two
 steps (0.7, or 0.85, while the last 5 to 60 minutes held enough steps, and 1 again as soon as they did
-not). With the Traffic Jam engine the basal it takes off is not given back when it fades (see the end
+not). With the Lyumjev Compartment Model the basal it takes off is not given back when it fades (see the end
 of this section).
 
 Every minute of steps gives an intensity, the metabolic rate above rest in units of the vigorous
@@ -857,11 +857,11 @@ in the preferences for two days, at most one run per 5 minutes, the last): the p
 rate cleared then (basal x ISF, for the effort part), and the ratio the monitor set where the curve gave
 none (inactivity's, or 1), or that it set none at all (switched off, or a temp target set the ratio
 instead). When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
-two days (`ActivityMultiplierHistory`, which the Traffic Jam engine counts the delivered basal
+two days (`ActivityMultiplierHistory`, which the Lyumjev Compartment Model counts the delivered basal
 against) and the ISF ratios (the graph's) are worked out again from those runs with the new values, as
 the loop would have set them, by the same rule the loop decides with. Then all that is worked out from
 them is calculated again from the first of those runs, a few seconds after the change, so the Physical
-activity graph shows the two days as the new values would have had them. With the Traffic Jam engine
+activity graph shows the two days as the new values would have had them. With the Lyumjev Compartment Model
 the insulin on board is calculated again too, and the basal held back over them counts against the new
 ratios: a higher weight or a lower floor counts more of the basal delivered then as insulin on board (the
 body needed less of it), a lower weight or a higher floor less.
@@ -882,7 +882,7 @@ the update reworks the whole two days as well.
 Activity lowers the basal need, and the curve lowers the basal rate by that much. When the curve fades,
 the loop does not take the basal it held back for missed insulin and give it back: each loop run records
 the ratio it put on the basal rate (`ActivityMultiplierHistory`, the graph's basal line), and the
-Traffic Jam engine counts those minutes' basal against the lowered rate, during the activity and after
+Lyumjev Compartment Model counts those minutes' basal against the lowered rate, during the activity and after
 it (see [The activity monitor's multiplier on the profile basal](#the-activity-monitors-multiplier-on-the-profile-basal)).
 It is not a small amount: with the defaults the curve holds back about 1.75 U per 1 U/h of profile
 basal over the 12 hours after a 30-minute brisk walk, and about 3.5 U after a 45-minute run. Counted
