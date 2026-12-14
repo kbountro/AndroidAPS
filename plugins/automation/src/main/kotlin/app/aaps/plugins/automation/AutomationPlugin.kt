@@ -40,6 +40,7 @@ import app.aaps.plugins.automation.actions.ActionAlarm
 import app.aaps.plugins.automation.actions.ActionAutoisfDisable
 import app.aaps.plugins.automation.actions.ActionAutoisfEnable
 import app.aaps.plugins.automation.actions.ActionCarePortalEvent
+import app.aaps.plugins.automation.actions.ActionEndWorkout
 import app.aaps.plugins.automation.actions.ActionNotification
 import app.aaps.plugins.automation.actions.ActionProfileSwitch
 import app.aaps.plugins.automation.actions.ActionProfileSwitchPercent
@@ -48,9 +49,12 @@ import app.aaps.plugins.automation.actions.ActionSMBChange
 import app.aaps.plugins.automation.actions.ActionSendSMS
 import app.aaps.plugins.automation.actions.ActionSetAutomationState
 import app.aaps.plugins.automation.actions.ActionSetAcceWeight
+import app.aaps.plugins.automation.actions.ActionSetBrakeWeight
 import app.aaps.plugins.automation.actions.ActionSetIobTH
+import app.aaps.plugins.automation.actions.ActionSetPpWeight
 import app.aaps.plugins.automation.actions.ActionSettingsExport
 import app.aaps.plugins.automation.actions.ActionStartTempTarget
+import app.aaps.plugins.automation.actions.ActionStartWorkout
 import app.aaps.plugins.automation.actions.ActionStopProcessing
 import app.aaps.plugins.automation.actions.ActionStopTempTarget
 import app.aaps.plugins.automation.elements.Comparator
@@ -403,6 +407,8 @@ class AutomationPlugin @Inject constructor(
             ActionStopProcessing(injector),
             ActionStartTempTarget(injector),
             ActionStopTempTarget(injector),
+            ActionStartWorkout(injector),
+            ActionEndWorkout(injector),
             ActionNotification(injector),
             ActionAlarm(injector),
             ActionSettingsExport(injector),
@@ -418,6 +424,8 @@ class AutomationPlugin @Inject constructor(
             actions.add(ActionAutoisfEnable(injector))
             actions.add(ActionAutoisfDisable(injector))
             actions.add(ActionSetAcceWeight(injector))
+            actions.add(ActionSetBrakeWeight(injector))
+            actions.add(ActionSetPpWeight(injector))
             actions.add(ActionSetIobTH(injector))
         }
         return actions.toList()

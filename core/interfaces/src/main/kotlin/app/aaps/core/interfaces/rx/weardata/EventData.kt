@@ -171,11 +171,16 @@ sealed class EventData : Event() {
         val steps30min: Int,
         val steps60min: Int,
         val steps180min: Int,
-        val device: String
+        val device: String,
+        /** The watch's steps in each of its last completed minutes, oldest first, the last one being minute [lastMinute]. */
+        val minuteSteps: List<Int> = emptyList(),
+        /** Minutes since the epoch (rounded) of the last entry of [minuteSteps]. */
+        val lastMinute: Long = 0
     ) : EventData() {
 
         override fun toString() =
-            "STEPS 5min: $steps5min, 10min: $steps10min, 15min: $steps15min, 30min: $steps30min, 60min: $steps60min, 180min: $steps180min at ${Date(timestamp)} for ${duration / 1000.0}sec $device"
+            "STEPS 5min: $steps5min, 10min: $steps10min, 15min: $steps15min, 30min: $steps30min, 60min: $steps60min, 180min: $steps180min, " +
+                "minutes to $lastMinute: $minuteSteps at ${Date(timestamp)} for ${duration / 1000.0}sec $device"
     }
 
     @Serializable

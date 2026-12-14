@@ -3,6 +3,7 @@ package app.aaps.plugins.main.profile
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.format.DateFormat
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +15,7 @@ import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ue.ValueWithUnit
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.SickDays
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -38,12 +40,16 @@ import app.aaps.plugins.main.R
 import app.aaps.plugins.main.databinding.ProfileFragmentBinding
 import app.aaps.plugins.main.profile.ui.TimeListEdit
 import com.google.android.material.tabs.TabLayout
+import com.google.android.material.timepicker.MaterialTimePicker
+import com.google.android.material.timepicker.TimeFormat
 import dagger.android.support.DaggerFragment
 import io.reactivex.rxjava3.disposables.CompositeDisposable
 import io.reactivex.rxjava3.kotlin.plusAssign
 import java.math.RoundingMode
 import java.text.DecimalFormat
+import java.util.Calendar
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 class ProfileFragment : DaggerFragment() {
 
@@ -63,6 +69,7 @@ class ProfileFragment : DaggerFragment() {
     @Inject lateinit var uiInteraction: UiInteraction
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var loop: Loop
+    @Inject lateinit var sickDaySwitch: SickDaySwitch
 
     private var disposable: CompositeDisposable = CompositeDisposable()
     private var inMenu = false
@@ -88,6 +95,15 @@ class ProfileFragment : DaggerFragment() {
             profilePlugin.currentProfile()?.dia = SafeParse.stringToDouble(binding.dia.text)
             profilePlugin.currentProfile()?.name = binding.name.text.toString()
             doEdit()
+        }
+    }
+
+    /** A percentage typed into the sick-day picker, taken once it is within the range. */
+    private val sickDayPercentageWatch = object : TextWatcher {
+        override fun afterTextChanged(s: Editable) {}
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+            changeSickDayPercentage(SafeParse.stringToInt(s.toString()))
         }
     }
 
@@ -349,6 +365,71 @@ class ProfileFragment : DaggerFragment() {
         updateGUI()
     }
 
+    /**
+     * The sick-day switch and its percentage ([SickDaySwitch]), as they stand: on while a sick day runs, at its
+     * percentage. A running one can always be switched off; one can be switched on only with an APS that applies sick
+     * days (AutoISF). The percentage, from 50 to 250% in steps of 5, starts the next sick day, and changed while one
+     * runs, a sick day at it follows that one.
+     */
+    private fun buildSickDay() {
+        val running = sickDaySwitch.running()
+        binding.sickDay.setOnCheckedChangeListener(null)
+        binding.sickDay.isChecked = running != null
+        binding.sickDay.isEnabled = running != null || sickDaySwitch.available()
+        binding.sickDay.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) sickDaySwitch.switchOn() else sickDaySwitch.switchOff()
+            buildSickDay()
+        }
+        binding.sickDayPercentage.setOnValueChangedListener(null)
+        binding.sickDayPercentage.setParams(
+            (running?.percentage ?: sickDaySwitch.percentage).toDouble(), SickDays.MIN_PERCENTAGE.toDouble(), SickDays.MAX_PERCENTAGE.toDouble(), 5.0,
+            DecimalFormat("0"), false, null, sickDayPercentageWatch
+        )
+        binding.sickDayPercentage.setOnValueChangedListener { value -> changeSickDayPercentage(value.roundToInt()) }
+        binding.sickDaySince.setOnClickListener { pickSickDaySince() }
+        showSickDayState()
+    }
+
+    /**
+     * A time to move the running sick period's start to, as when the sickness began before the switch was switched on: the
+     * last time the clock showed it, today or yesterday, held to a day back at most (SickDaySwitch.changeSince).
+     */
+    private fun pickSickDaySince() {
+        val since = sickDaySwitch.runningSince() ?: return
+        val cal = Calendar.getInstance().apply { timeInMillis = since }
+        val timePicker = MaterialTimePicker.Builder()
+            .setTimeFormat(if (DateFormat.is24HourFormat(context)) TimeFormat.CLOCK_24H else TimeFormat.CLOCK_12H)
+            .setHour(cal.get(Calendar.HOUR_OF_DAY))
+            .setMinute(cal.get(Calendar.MINUTE))
+            .setTitleText(rh.gs(R.string.sick_day_since_label))
+            .setTheme(app.aaps.core.ui.R.style.TimePicker)
+            .build()
+        timePicker.addOnPositiveButtonClickListener {
+            sickDaySwitch.changeSince(SickDaySwitch.lastAt(dateUtil.now(), timePicker.hour, timePicker.minute))
+            if (_binding != null) showSickDayState()
+        }
+        timePicker.show(childFragmentManager, "sick_day_since_picker")
+    }
+
+    private fun changeSickDayPercentage(value: Int) {
+        if (_binding == null) return
+        sickDaySwitch.changePercentage(value)
+        showSickDayState()
+    }
+
+    private fun showSickDayState() {
+        val running = sickDaySwitch.running()
+        val since = sickDaySwitch.runningSince() ?: running?.start
+        binding.sickDaySinceLayout.visibility = (running != null).toVisibility()
+        binding.sickDaySince.text = since?.let { dateUtil.dateAndTimeString(it) } ?: ""
+        binding.sickDayState.text = when {
+            running != null              -> rh.gs(R.string.sick_day_on_since, dateUtil.dateAndTimeString(since ?: running.start), running.percentage) +
+                "\n" + rh.gs(R.string.sick_day_since_hint)
+            !sickDaySwitch.available()   -> rh.gs(R.string.sick_days_need_autoisf)
+            else                         -> rh.gs(R.string.sick_day_off)
+        }
+    }
+
     @Synchronized
     override fun onResume() {
         super.onResume()
@@ -358,6 +439,7 @@ class ProfileFragment : DaggerFragment() {
             .observeOn(aapsSchedulers.main)
             .subscribe({ build() }, fabricPrivacy::logException)
         build()
+        buildSickDay()
     }
 
     @Synchronized

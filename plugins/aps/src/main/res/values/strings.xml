@@ -185,8 +185,8 @@
     <!-- activity mode -->
     <string name="activity_mode_title">"Activity modifies sensitivity"</string>
     <string name="activity_mode_summary">"If activity is detected in form of steps, sensitivity and basal are reduced up to 30%; in case of inactivity, both are increased by up to 20%. \nA TempTarget disables this."</string>
-    <string name="steps_graph_from_smartphone_title">Steps graph from smartphone sensor</string>
-    <string name="steps_graph_from_smartphone_summary">Default: true\notherwise from watch sensor</string>
+    <string name="steps_graph_from_smartphone_title">Steps from smartphone sensor</string>
+    <string name="steps_graph_from_smartphone_summary">Default: true\nThe steps graph and the activity curve use the phone\'s step counter; otherwise the watch\'s steps (AAPS watch app with steps sampling on)</string>
     <string name="smb_threshold_summary">Value from which SMBs may be delivered. Default value: 100\nA value of 72 mg/dl or 4 mmol/l always allows SMB.</string>
     <string name="smb_threshold_title">SMB Threshold</string>
 
@@ -200,7 +200,7 @@
     <string name="openapsama_enable_autoISF">Enable ISF adaptation by glucose behaviour</string>
     <string name="openapsama_autoISF_max_summary">Similar to autosens_max this defines how strong ISF can become.\n\nThe default value 1.0 effectively shuts off this effect.\n\nWARNING: Be extremely careful when using values above 2.5</string>
     <string name="openapsama_autoISF_min_summary">Similar to autosens_min this defines how weak ISF can become.\n\nThe default value 1.0 effectively shuts off this effect.</string>
-    <string name="openapsama_dura_ISF_weight_summary">This is the weight applied during longer lasting, elevated glucose plateaus and which strengthens ISF thereby potentially increasing insulin delivery.\n\nThe default value 0.0 effectively shuts off this effect.</string>
+    <string name="openapsama_dura_ISF_weight_summary" formatted="false">This is the weight applied while glucose stays above 150 mg/dL and which strengthens ISF thereby potentially increasing insulin delivery. The effect builds up over the first hour and then holds. The hour counts from when glucose rose above 150 mg/dL, falls within it included, and every minute in it adds its share of the ISF curve at that minute\'s glucose, so higher glucose counts more. At weight 1, an hour at one level gives the effect measured in the study behind the ISF curve.\n\nThe default value 0.0 effectively shuts off this effect.</string>
     <string name="openapsama_lower_ISFrange_weight_summary">This is the weight applied while glucose is below target and which weakens ISF thereby potentially reducing insulin delivery.\n\nThe default value 0.0 effectively shuts off this effect.</string>
     <string name="openapsama_higher_ISFrange_weight_summary">This is the weight applied while glucose is above target and which strengthens ISF thereby potentially increasing insulin delivery.\n\nThe default value 0.0 effectively shuts off this effect.</string>
     <string name="openapsama_pp_ISF_weight_summary">This is the weight applied while glucose is rising and which strengthens ISF thereby potentially increasing insulin delivery.\n\nThe default value 0.0 effectively shuts off this effect.</string>
@@ -226,7 +226,7 @@
     <string name="openapsama_smb_max_range_extension_summary">Default value: 1 This is another key OpenAPS safety cap, and specifies by what factor you can exceed the regular 120 maxSMB/maxUAM minutes. Increase this experimental value slowly and with caution.</string>
     <string name="enableSMB_EvenOn_OddOff_always">Enable alternative activation of SMB depending on active target being even number</string>
     <string name="enableSMB_EvenOn_OddOff_always_summary">\nenabled ...\nif active target(mmol/L) has even decimal\nor active target(mg/dL) is even number\n\ndisabled otherwise</string>
-    <string name="openapsama_iob_threshold_percent_summary" formatted="false">Percentage of maxIOB above which SMBs are disabled.\nDefault value: 100%\nWith 100% this feature is effectively disabled.</string>
+    <string name="openapsama_iob_threshold_percent_summary" formatted="false">Percentage of maxIOB that SMBs may fill (iobTH), scaled by the profile percentage and by exercise or activity. No SMB takes IOB above it, and SMBs resume only once IOB has fallen below 95% of it, with or without SMB on even targets.\nDefault value: 100%\nWith 100% this feature is effectively disabled.</string>
     <string name="openapsama_iob_threshold_percent">maxIOB threshold percent for SMB\n(iob_threshold_percent)</string>
 
     <!--    Activity Monitor -->
@@ -238,8 +238,12 @@
     <string name="activity_save_steps_from_smartphone_summary">Default: true</string>
     <!-- <string name="activity_detection_summary" formatted="false">If activity is detected in form of steps, sensitivity and basal are reduced by up to 30%; in case of inactivity, both are increased by up to 20%.\nDuring TempTarget (in)activity will not be monitored.</string> -->
     <string name="key_app_start" translatable="false">app_start</string>
-    <string name="activity_scale_factor_title">Scale factor for final activity sensitivity</string>
-    <string name="activity_scale_factor_summary" formatted="false">Default: 1.0\nIf activity is detected then its default contribution of 15% or 30% is scaled up or down by this ratio\nA value of 0.0 disables activity contribution to sensitivity</string>
+    <string name="activity_floor_title">Lowest activity basal ratio</string>
+    <string name="activity_floor_summary">Default: 0.5\nThe activity curve never takes the basal rate below this share of it. The ratio on the ISF and iobTH has a fixed limit of its own, 0.5.\n1.0 leaves the basal rate alone.\nA change reworks the last two days\' ratios and the insulin on board.</string>
+    <string name="activity_fast_weight_title">Weight of the activity curve\'s effort part</string>
+    <string name="activity_fast_weight_summary">Default: 1.0\nScales the effort part: working muscle taking up glucose without insulin, while you move and for up to about half an hour after. It acts on the basal rate, not on the ISF or iobTH.\n0 turns it off.\nA change reworks the last two days\' ratios and the insulin on board.</string>
+    <string name="activity_late_weight_title">Weight of the activity curve\'s recovery part</string>
+    <string name="activity_late_weight_summary">Default: 1.0, up to 5\nScales the recovery part: the raised insulin sensitivity of the hours after activity, which builds with the work done and empties at a limited pace, then ends: within about 20 hours after 45 minutes of moderate exercise, within 10 after a brisk 30-minute walk, later after longer sessions. At 1 its size is what free-living data showed on average; people differ widely, and 5 gives the size of the clamp studies. It acts on the basal rate, and on the ISF and iobTH, whose ratio it takes no lower than 0.5.\n0 turns it off.\nA change reworks the last two days\' ratios and the insulin on board.</string>
     <string name="inactivity_scale_factor_title">Scale factor for final inactivity sensitivity</string>
     <string name="inactivity_scale_factor_summary" formatted="false">Default: 1.0\nIf inactivity is detected then its default contribution of 10% or 20% is scaled up or down by this ratio\nA value of 0.0 disables inactivity contribution to sensitivity</string>
     <string name="ignore_inactivity_overnight_title">Disable inactivity detection during sleep</string>
@@ -254,6 +258,8 @@
     <string name="calibration_stops_smb_summary" translatable="false">Trigger this once before changing calibration settings</string>
     <string name="calibration_enable_smb_title" translatable="false">Re-enable SMB and AutoISF weights earlier anyway</string>
     <string name="calibration_enable_smb_summary" translatable="false">Activate this when suppressing is no longer required because calibration transition was smooth</string>
+    <string name="autoisf_force_1min_raw_title" translatable="false">Treat this CGM as 1-minute raw data</string>
+    <string name="autoisf_force_1min_raw_summary" translatable="false">Widens two Libre-only gates to any CGM: (1) the AutoISF acceleration fit\'s raw-data path - only engages if your last 4 readings actually arrived within 10 minutes, so this alone will not force it on for a sensor that isn\'t really that fast; (2) the Libre calibration offset/slope and exponential smoothing below - this one has no such timing check, and assumes 1-minute cadence, so only enable it if your CGM genuinely delivers readings about every minute.</string>
     <string name="fslCal_Offset_title">Offset of Libre calibration versus finger like in xDrip</string>
     <string name="fslCal_Offset_summary">OFFSET value as in calibration formula\nLibre_calibrated = OFFSET + slope * Libre_raw</string>
     <string name="fslCal_Slope_title">Slope of Libre calibration versus finger like in xDrip</string>

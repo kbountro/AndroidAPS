@@ -340,6 +340,18 @@
     <string name="old_data">OLD DATA</string>
     <string name="overview_show_steps">Steps</string>
     <string name="steps_shortname">STEPS</string>
+    <!-- AutoISF activity curve graph: the menu entry, and the graph's label, which names the curve's two parts only -->
+    <string name="overview_show_activity_curve">Physical activity</string>
+    <string name="activity_curve_shortname">PHYS ACT</string>
+    <string name="activity_curve_basal">basal</string>
+    <string name="activity_curve_isf">ISF</string>
     <string name="simple_mode_enabled">Simple mode enabled</string>
 
+    <string name="sick_day">Sick day</string>
+    <string name="sick_day_percentage">Insulin need</string>
+    <string name="sick_day_off">Off. Switched on, the basal rate is taken times the percentage and the ISF and carb ratio divided by it, on top of any profile switch, until switched off.</string>
+    <string name="sick_day_on_since">On since %1$s at %2$d%%: the basal rate times it, the ISF and carb ratio divided by it, on top of any profile switch, until switched off.</string>
+    <string name="sick_days_need_autoisf">Sick days need AutoISF as the APS.</string>
+    <string name="sick_day_since_label">Sick since</string>
+    <string name="sick_day_since_hint">Sick since earlier? Pick the time, up to a day back: the insulin on board, carbs and graphs are worked out again from then, counting the basal given since against the higher need.</string>
 </resources>

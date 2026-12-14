@@ -194,9 +194,9 @@ class MainApp : DaggerApplication() {
         preferences.put(LongKey.AppStart, dateUtil.now())
         // activate sensor
         val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
         val phoneMovementDetector = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        sensorManager.registerListener(app.aaps.plugins.aps.openAPSSMB.StepService, stepSensor, SensorManager.SENSOR_DELAY_NORMAL)
+        // without the Physical activity permission yet, the AutoISF loop starts the step counter once it has it
+        app.aaps.plugins.aps.openAPSSMB.StepService.listen(this)
         sensorManager.registerListener(app.aaps.plugins.aps.openAPSSMB.PhoneMovementDetector, phoneMovementDetector, SensorManager.SENSOR_DELAY_NORMAL)
         //  schedule widget update
         refreshWidget = Runnable {

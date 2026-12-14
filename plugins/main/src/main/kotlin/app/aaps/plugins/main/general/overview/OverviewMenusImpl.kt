@@ -3,6 +3,8 @@ package app.aaps.plugins.main.general.overview
 import android.annotation.SuppressLint
 import android.content.Context
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
@@ -82,6 +84,7 @@ class OverviewMenusImpl @Inject constructor(
         BG_ISF(R.string.overview_show_bg_isf, app.aaps.core.ui.R.attr.bgIsfColor, app.aaps.core.ui.R.attr.menuTextColorInverse, primary = false, secondary = true, shortnameId = R.string.bg_isf_shortname),
         PP_ISF(R.string.overview_show_pp_isf, app.aaps.core.ui.R.attr.ppIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.pp_isf_shortname),
         DUR_ISF(R.string.overview_show_dura_isf, app.aaps.core.ui.R.attr.duraIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.dura_isf_shortname),
+        ACT_CURVE(R.string.overview_show_activity_curve, app.aaps.core.ui.R.attr.activityIsfColor, app.aaps.core.ui.R.attr.menuTextColor, primary = false, secondary = true, shortnameId = R.string.activity_curve_shortname),
     }
 
     private val runningAutoIsf: Boolean
@@ -125,14 +128,26 @@ class OverviewMenusImpl @Inject constructor(
         const val MAX_GRAPHS = 5 // including main
     }
 
-    override fun enabledTypes(graph: Int): String {
-        val r = StringBuilder()
+    /** The label of a lower graph: the names of what it shows, each in the colour its line is drawn in. */
+    override fun enabledTypes(graph: Int): CharSequence {
+        val r = SpannableStringBuilder()
+        fun appendColoured(text: String, @AttrRes colour: Int) = r.append(text, ForegroundColorSpan(rh.gac(colour)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         for (type in CharTypeData.entries)
             if (isActiveCharTypeData(graph,type.ordinal) && type.secondary) {
-                r.append(rh.gs(type.shortnameId))
+                when (type) {
+                    // the activity curve's graph names its two lines, each in its colour: the basal ratio and the ISF ratio
+                    CharTypeData.ACT_CURVE -> {
+                        appendColoured(rh.gs(R.string.activity_curve_basal), app.aaps.core.ui.R.attr.activityBasalColor)
+                        r.append(" ")
+                        appendColoured(rh.gs(R.string.activity_curve_isf), app.aaps.core.ui.R.attr.activityIsfColor)
+                    }
+                    // drawn in several colours (deviations by their kind, the slope up and down): no one colour names them
+                    CharTypeData.DEV, CharTypeData.DEVSLOPE -> r.append(rh.gs(type.shortnameId))
+                    else -> appendColoured(rh.gs(type.shortnameId), type.attrId)
+                }
                 r.append(" ")
             }
-        return r.toString()
+        return r
     }
 
     private var _setting: MutableList<Array<Boolean>> = ArrayList()
@@ -152,9 +167,9 @@ class OverviewMenusImpl @Inject constructor(
                 }
             else
                 listOf(
-                    arrayOf(true, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false),
-                    arrayOf(false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false),
-                    arrayOf(false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+                    arrayOf(true, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false),
+                    arrayOf(false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false),
+                    arrayOf(false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
                 )
 
     @Synchronized
@@ -174,6 +189,7 @@ class OverviewMenusImpl @Inject constructor(
             m == CharTypeData.BG_ISF.ordinal    -> masterAutoIsf
             m == CharTypeData.PP_ISF.ordinal    -> masterAutoIsf
             m == CharTypeData.DUR_ISF.ordinal   -> masterAutoIsf
+            m == CharTypeData.ACT_CURVE.ordinal -> masterAutoIsf            // the curve's history is kept on the phone that loops
             m == CharTypeData.HR.ordinal        -> !config.AAPSCLIENT
             m == CharTypeData.STEPS.ordinal     -> !config.AAPSCLIENT
             else                                -> true
@@ -199,11 +215,9 @@ class OverviewMenusImpl @Inject constructor(
         val sts = preferences.get(OverviewStringKey.GraphConfig)
         if (sts.isNotEmpty()) {
             _setting = Gson().fromJson(sts, Array<Array<Boolean>>::class.java).toMutableList()
-            // reset when new CharType added
-            for (s in _setting)
-                if (s.size != OverviewMenus.CharType.entries.size) {
-                    _setting = ArrayList<Array<Boolean>>().also { it.add(Array(OverviewMenus.CharType.entries.size) { CharTypeData.entries[it].enabledByDefault }) }
-                }
+            // a CharType added since (always at the end): keep the graphs as they were, with the new one off
+            val size = OverviewMenus.CharType.entries.size
+            _setting = _setting.map { s -> if (s.size == size) s else Array(size) { i -> s.getOrElse(i) { false } } }.toMutableList()
         } else {
             _setting = ArrayList<Array<Boolean>>().also { it.add(Array(OverviewMenus.CharType.entries.size) { CharTypeData.entries[it].enabledByDefault }) }
         }

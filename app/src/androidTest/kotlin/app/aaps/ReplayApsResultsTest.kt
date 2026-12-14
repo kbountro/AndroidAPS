@@ -802,9 +802,9 @@ class ReplayApsResultsTest @Inject constructor() {
             currentTime = currentTime,
             flatBGsDetected = determineBasalResult.flatBGsDetected,
             autoIsfMode = true, //preferences.get(BooleanKey.ApsUseAutoIsf),
-            iob_threshold_percent = preferences.get(IntKey.ApsAutoIsfIobThPercent),
+            // the effective iobTH as OpenAPSAutoISFPlugin.invoke computes it, without its exercise or activity ratio; null: off (100%)
+            iob_th_effective = preferences.get(IntKey.ApsAutoIsfIobThPercent).let { if (it == 100) null else it / 100.0 * profile.max_iob * profile.profile_percentage / 100.0 },
             smb_max_range_extension = preferences.get(DoubleKey.ApsAutoIsfSmbMaxRangeExtension),
-            profile_percentage = profile.profile_percentage, // 100,
             smb_ratio = profile.smb_delivery_ratio, // 0.5,
             loop_wanted_smb = "dummy",
             activity_consoleLog = "Activity Monitor ...",

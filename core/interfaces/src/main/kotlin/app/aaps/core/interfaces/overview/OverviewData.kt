@@ -146,4 +146,11 @@ interface OverviewData {
     var minFinalIsfValueFound: Double
     val finalIsfScale: Scale
     var finalIsfSeries: SeriesData
+
+    // AutoISF activity curve (the Physical activity graph): the ratios the activity monitor had the loop apply to the basal
+    // rate and to the ISF, which iobTH takes too
+    var maxActivityCurveValueFound: Double
+    val activityCurveScale: Scale
+    var activityBasalSeries: SeriesData
+    var activityIsfSeries: SeriesData
 }

@@ -59,7 +59,15 @@ enum class DoubleKey(
     FslLastSmooth("fsl_last_smooth", -1.0, 40.0, 400.0, defaultedBySM = true),
 
     ActivityMonitorRatio("activity_ratio", 1.0, 0.0, 2.0, defaultedBySM = true),
-    ActivityScaleFactor("activity_scale_factor", 1.0, 0.0, 1.5, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
+    // what the activity monitor puts on the ISF: the activity curve's recovery part only, or the inactivity ratio
+    ActivityMonitorIsfRatio("activity_isf_ratio", 1.0, 0.0, 2.0, defaultedBySM = true),
+    // AutoISF activity curve (ActivityCurve in plugins/aps): the lowest sensitivity ratio it may set, and the weights of
+    // its effort part (during activity and the hour or two after) and of its recovery part (the raised insulin sensitivity
+    // of the hours after); the keys keep the parts' first names, fast and late. A floor of 1.0, or both weights at 0, turn
+    // the curve off.
+    ActivityFloor("activity_floor", 0.5, 0.2, 1.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
+    ActivityFastWeight("activity_fast_weight", 1.0, 0.0, 2.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
+    ActivityLateWeight("activity_late_weight", 1.0, 0.0, 5.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
     InactivityScaleFactor("inactivity_scale_factor", 1.0, 0.0, 1.5, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
 
 }

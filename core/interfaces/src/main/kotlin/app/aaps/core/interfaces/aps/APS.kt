@@ -33,6 +33,13 @@ interface APS : ConfigExportImport {
     fun supportsDynamicIc(): Boolean = false
 
     /**
+     * Does APS apply sick days ([SickDays]): the basal rate times the running sick day's factor, the ISF and the carb
+     * ratio divided by it? An insulin model that counts the factor in its profile baseline does so only then.
+     * @return true if yes
+     */
+    fun supportsSickDays(): Boolean = false
+
+    /**
      * Dedicated string for Sensitivity OKDialog in overview on ISF calculation ?
      * @return string or null if nothing to show
      */

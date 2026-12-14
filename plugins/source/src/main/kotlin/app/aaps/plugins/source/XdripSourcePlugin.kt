@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
 import androidx.annotation.VisibleForTesting
+import androidx.preference.PreferenceCategory
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import app.aaps.core.data.configuration.Constants
@@ -33,6 +34,7 @@ import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.LongKey
 import app.aaps.core.objects.workflow.LoggingWorker
 import app.aaps.core.utils.receivers.DataWorkerStorage
+import app.aaps.core.validators.preferences.AdaptiveSwitchPreference
 import kotlinx.coroutines.Dispatchers
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -62,6 +64,15 @@ class XdripSourcePlugin @Inject constructor(
     override var sensorBatteryLevel = -1
 
     override fun advancedFilteringSupported(): Boolean = advancedFiltering
+
+    override fun addSourcePreferences(category: PreferenceCategory, context: Context) {
+        category.addPreference(
+            AdaptiveSwitchPreference(
+                ctx = context, booleanKey = BooleanKey.BgSourceXdripCalculateTrend,
+                summary = R.string.xdrip_calculate_trend_summary, title = R.string.xdrip_calculate_trend_title
+            )
+        )
+    }
 
     //private fun detectSource(glucoseValue: GV) {
     //    aapsLogger.debug(LTag.BGSOURCE, "Libre reading coming from source ${glucoseValue.sourceSensor}")
@@ -142,7 +153,13 @@ class XdripSourcePlugin @Inject constructor(
                  aapsLogger.debug(LTag.BGSOURCE, "Sensor calibrating for another ${calibrationMinutes}m")
             }
             val sourceCGM = bundle.getString(Intents.XDRIP_DATA_SOURCE) ?: ""
-            if (extraRaw == 0.0 && (sourceCGM=="Libre2" || sourceCGM=="Libre2 Native" || sourceCGM=="Libre3" || sourceCGM=="G7")) {
+            // ApsAutoIsfForce1MinuteRaw also widens this gate (shared with GlucoseStatusCalculatorAutoIsf's
+            // own Libre allowlist) - unlike that one, this path has no empirical timing check behind it, so
+            // turning it on for a sensor that isn't actually ~1-minute cadence would apply calibration
+            // offset/slope and exponential smoothing tuned for that cadence (cgmDelta below) to data it
+            // doesn't fit, with no safety fallback the way the acceleration-fit path has.
+            if (extraRaw == 0.0 && (sourceCGM=="Libre2" || sourceCGM=="Libre2 Native" || sourceCGM=="Libre3" || sourceCGM=="G7" ||
+                    preferences.get(BooleanKey.ApsAutoIsfForce1MinuteRaw))) {
                 extraRaw = extraBgEstimate
                 extraBgEstimate = max(40.0, extraRaw * slope + offset * ( if (profileUtil.units == GlucoseUnit.MMOL) Constants.MMOLL_TO_MGDL else 1.0))
                 val maxGap = 20

@@ -16,6 +16,8 @@ import app.aaps.core.graph.data.LineGraphSeries
 import app.aaps.core.graph.data.PointsWithLabelGraphSeries
 import app.aaps.core.graph.data.ScaledDataPoint
 import app.aaps.core.graph.data.Shape
+import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
@@ -59,6 +61,8 @@ class PrepareIobAutosensGraphDataWorker(
     @Inject lateinit var rxBus: RxBus
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var glucoseStatusProvider: GlucoseStatusProvider
+    @Inject lateinit var activityCurveHistory: ActivityCurveHistory
+    @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     private var ctx: Context
 
     init {
@@ -479,6 +483,37 @@ class PrepareIobAutosensGraphDataWorker(
         data.overviewData.finalIsfSeries = LineGraphSeries(Array(finalIsfArray.size) { i -> finalIsfArray[i] }).also {
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.finalIsfColor)
             it.thickness = 8
+        }
+
+        // ACTIVITY CURVE (AutoISF): the ratios the activity monitor had the loop apply, 1 where it applied none. Thick, the
+        // basal ratio, every 5 minutes up to now, from the loop's own record of it (ActivityMultiplierHistory, two days); over
+        // it the ISF ratio, which iobTH takes too, as each loop run recorded it (ActivityCurveHistory, two days, worked out
+        // from the stored step counts before the first run of the version that keeps it). Both are worked out again when a
+        // weight of the activity curve or its floor changes.
+        val activityBasalArray: MutableList<ScaledDataPoint> = ArrayList()
+        val activityIsfArray: MutableList<ScaledDataPoint> = ArrayList()
+        data.overviewData.maxActivityCurveValueFound = 1.0
+        val fiveMinutes = 5 * 60 * 1000L
+        val appliedUntil = min(endTime, dateUtil.now())
+        var appliedTime = fromTime / fiveMinutes * fiveMinutes
+        while (appliedTime <= appliedUntil) {
+            val basalRatio = activityMultiplierHistory.multiplierAt(appliedTime)
+            activityBasalArray.add(ScaledDataPoint(appliedTime, basalRatio, data.overviewData.activityCurveScale))
+            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, basalRatio)
+            // the last point at the end itself, so that the line reaches now
+            appliedTime = if (appliedTime < appliedUntil) min(appliedTime + fiveMinutes, appliedUntil) else appliedTime + 1
+        }
+        activityCurveHistory.entries(fromTime, endTime).forEach {
+            activityIsfArray.add(ScaledDataPoint(it.time, it.isfRatio, data.overviewData.activityCurveScale))
+            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, it.isfRatio)
+        }
+        data.overviewData.activityBasalSeries = LineGraphSeries(Array(activityBasalArray.size) { i -> activityBasalArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityBasalColor)
+            it.thickness = 6
+        }
+        data.overviewData.activityIsfSeries = LineGraphSeries(Array(activityIsfArray.size) { i -> activityIsfArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityIsfColor)
+            it.thickness = 3
         }
 
         rxBus.send(EventIobCalculationProgress(CalculationWorkflow.ProgressData.PREPARE_IOB_AUTOSENS_DATA, 100, null))

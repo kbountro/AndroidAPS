@@ -206,7 +206,7 @@ class AndroidPermissionImpl @Inject constructor(
                 action = { askForPermission(activity, arrayOf(Manifest.permission.ACTIVITY_RECOGNITION)) },
                 validityCheck = { permissionNotGranted(activity, Manifest.permission.ACTIVITY_RECOGNITION) }
             )
-        else uiInteraction.dismissNotification(Notification.PERMISSION_STORAGE)
+        else uiInteraction.dismissNotification(Notification.PERMISSION_STEPS)
     }
 
 }
