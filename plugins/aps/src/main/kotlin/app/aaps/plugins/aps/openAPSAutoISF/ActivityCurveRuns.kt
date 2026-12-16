@@ -7,21 +7,22 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /**
- * What the activity curve gave the loop runs of the last two days, so that their ratios can be worked out again with
- * other settings ([ActivityCurve.applied]). The pools do not depend on the weights or the floor, which only turn them into
- * ratios: when one of these changes, the basal ratios the insulin engine counts the delivered basal against
- * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory) are worked out
- * again from these runs. At most one run per 5 minutes, the last, for two days and the run before them, as long as the
- * ratio histories keep theirs; kept in the preferences, so that they survive a restart.
+ * What the activity curve gave the loop runs of the last two days, so that their ratios and the uptake the loop counted
+ * can be worked out again with other settings ([ActivityCurve.applied], [ActivityCurve.appliedEffort]). The pools do not
+ * depend on the weights or the floor, which only turn them into ratios and an uptake: when one of these changes, the
+ * basal ratios the insulin engine counts the delivered basal against (ActivityMultiplierHistory), the ISF ratios of the
+ * Physical activity graph (ActivityCurveHistory) and the uptake the past deviations take off (ActivityEffortHistory) are
+ * worked out again from these runs. At most one run per 5 minutes, the last, for two days and the run before them, as
+ * long as the histories keep theirs; kept in the preferences, so that they survive a restart.
  */
 internal class ActivityCurveRuns(private val preferences: Preferences) {
 
     /**
-     * A loop run at [time]: the curve's [pools]; [basalGlucose], what the profile's basal rate cleared then (mg/dL per
-     * hour, for the effort part); and [otherwise], the ratio the activity monitor set then where the curve gave none
-     * (inactivity's, or 1), null if it set none at all (switched off, or a temp target set the ratio instead).
+     * A loop run at [time]: the curve's [pools], and [otherwise], the ratio the activity monitor set then where the curve
+     * gave none (inactivity's, or 1), null if it set none at all (switched off, or a temp target set the ratio instead),
+     * and then counted no uptake either.
      */
-    data class Run(val time: Long, val pools: ActivityCurve.State, val basalGlucose: Double, val otherwise: Double?)
+    data class Run(val time: Long, val pools: ActivityCurve.State, val otherwise: Double?)
 
     companion object {
 
@@ -78,7 +79,7 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
 
     private fun valid(run: Run): Boolean {
         val p = run.pools
-        return listOf(p.fast, p.carry, p.late, p.adrenaline, run.basalGlucose).all { it >= 0.0 && !it.isInfinite() } &&
+        return listOf(p.fast, p.carry, p.late, p.adrenaline).all { it >= 0.0 && !it.isInfinite() } &&
             p.adrenaline <= 1.0 && (run.otherwise == null || (run.otherwise > 0.0 && !run.otherwise.isInfinite()))
     }
 
@@ -91,10 +92,10 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
     private fun persistLocked(list: List<Run>) =
         preferences.put(StringNonKey.ActivityCurveRuns, list.joinToString(";") { encode(it) })
 
-    /** time,fast,carry,late,adrenaline,basalGlucose,otherwise: the pools to a millionth, otherwise empty when null. */
+    /** time,fast,carry,late,adrenaline,otherwise: the pools to a millionth, otherwise empty when null. */
     private fun encode(run: Run): String = with(run) {
         "$time,${plain(pools.fast, 6)},${plain(pools.carry, 6)},${plain(pools.late, 6)},${plain(pools.adrenaline, 6)}," +
-            "${plain(basalGlucose, 3)},${otherwise?.let { plain(it, 4) } ?: ""}"
+            (otherwise?.let { plain(it, 4) } ?: "")
     }
 
     private fun plain(value: Double, decimals: Int): String =
@@ -104,13 +105,14 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
         loaded?.let { return it }
         val list = ArrayList<Run>()
         for (item in preferences.get(StringNonKey.ActivityCurveRuns).split(';')) {
-            val f = item.split(',')
-            if (f.size != 7) continue
+            // time,fast,carry,late,adrenaline,otherwise; the version before kept what the basal rate cleared before otherwise
+            val f = item.split(',').let { if (it.size == 7) it.subList(0, 5) + it[6] else it }
+            if (f.size != 6) continue
             val time = f[0].toLongOrNull() ?: continue
-            val values = f.subList(1, 6).map { it.toDoubleOrNull() }
+            val values = f.subList(1, 5).map { it.toDoubleOrNull() }
             if (values.any { it == null }) continue
-            val otherwise = if (f[6].isEmpty()) null else f[6].toDoubleOrNull() ?: continue
-            val run = Run(time, ActivityCurve.State(values[0]!!, values[1]!!, values[2]!!, values[3]!!), values[4]!!, otherwise)
+            val otherwise = if (f[5].isEmpty()) null else f[5].toDoubleOrNull() ?: continue
+            val run = Run(time, ActivityCurve.State(values[0]!!, values[1]!!, values[2]!!, values[3]!!), otherwise)
             if (!valid(run) || (list.isNotEmpty() && time <= list.last().time)) continue // keep them in order
             list.add(run)
         }

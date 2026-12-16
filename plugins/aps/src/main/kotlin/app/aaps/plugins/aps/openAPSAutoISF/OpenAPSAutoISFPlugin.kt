@@ -25,6 +25,7 @@ import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.core.interfaces.aps.AutosensResult
@@ -149,6 +150,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     @Inject lateinit var automationStateService: AutomationStateInterface
     @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     @Inject lateinit var activityCurveHistory: ActivityCurveHistory
+    @Inject lateinit var activityEffortHistory: ActivityEffortHistory
     @Inject lateinit var context: Context
     @Inject lateinit var aapsSchedulers: AapsSchedulers
 
@@ -160,6 +162,14 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     /** What the activity curve gave the latest activity monitor run ([activityMonitor]), for the loop run to record. */
     @Volatile internal var lastCurveRun: ActivityCurveRuns.Run? = null
+        private set
+
+    /**
+     * The effort part's uptake now and each minute ahead if the activity stopped now (ActivityCurve.effortForecast), mg/dL
+     * per hour, as the latest activity monitor run worked it out for the loop to count; null where the monitor set
+     * nothing (switched off, or a high temp target).
+     */
+    @Volatile internal var lastEffortForecast: DoubleArray? = null
         private set
 
     // last values
@@ -611,7 +621,19 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         }
         // the effective iobTH, U: the SMB block (loop_smb) and the SMB cap (determine_basal) both use this one figure
         val iobThEffective = iobThresholdPercent / 100.0 * oapsProfile.max_iob * iobTH_reduction_ratio
-        val loopWantedSmb = loop_smb(microBolusAllowed, oapsProfile, iobData.iob, use_iobTH, iobThEffective)
+        // The activity curve's effort part counted as insulin activity (EffortAccounting): what the working muscle takes up
+        // now in the BGI, and what is still to come if the activity stopped now in the predictions and the insulin on
+        // board, turned into insulin with the ISF determine_basal turns it back into glucose with, variable_sens. Not while
+        // a low temp target sets the ratio instead; a high one switches the monitor off.
+        val effortForecast = lastEffortForecast.takeIf { !exerciseModeActive && !resistanceModeActive }
+        val loopIobArray = effortForecast?.let { EffortAccounting.withEffort(iobArray, it, variableSensitivity) } ?: iobArray
+        val effortToCome = effortForecast?.let { EffortAccounting.toCome(it) } ?: 0.0
+        if (effortForecast != null && effortToCome >= 0.05)
+            consoleError.add(
+                "Effort counted as insulin: uptake ${round(effortForecast[0], 1)} mg/dL/h, ${round(effortToCome, 1)} mg/dL to come " +
+                    "if the activity stopped now, ${round(loopIobArray[0].iob - iobData.iob, 2)} U at ISF ${round(variableSensitivity, 1)}"
+            )
+        val loopWantedSmb = loop_smb(microBolusAllowed, oapsProfile, loopIobArray[0].iob, use_iobTH, iobThEffective)
         val flatBGsDetected = bgQualityCheck.state == BgQualityCheck.State.FLAT
         val smbRatio = determine_varSMBratio(glucoseStatus.glucose.toInt(), target_bg, loopWantedSmb)
 
@@ -631,7 +653,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         determineBasalAutoISF.determine_basal(
             glucose_status = glucoseStatus,
             currenttemp = currentTemp,
-            iob_data_array = iobArray,
+            iob_data_array = loopIobArray,
             profile = oapsProfile,
             autosens_data = autosensResult,
             meal_data = mealData,
@@ -647,6 +669,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             auto_isf_consoleError = consoleError,
             auto_isf_consoleLog = consoleLog
         ).also {
+            // the insulin on board shown and sent stays the insulin's own; the effort shows in the BGI and the log
+            it.IOB = iobData.iob
+            if (effortToCome >= 0.05) it.reason.append("; effort ${round(effortToCome, 0).toInt()} mg/dL to come")
             val determineBasalResult = apsResultProvider.get().with(it)
             // Preserve input data
             determineBasalResult.inputConstraints = inputConstraints
@@ -676,6 +701,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
             // and, for the Physical activity graph, which draws the basal ratio from that record, the ratio the ISF and iobTH took
             activityCurveHistory.record(now, if (activityApplied) activityIsfRatio else 1.0)
+            // and the uptake the loop counted, which the deviations of the past 5-minute steps take off
+            activityEffortHistory.record(now, if (tempTargetSetsRatio) 0.0 else effortForecast?.get(0) ?: 0.0)
         }
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
@@ -771,8 +798,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     /**
      * The ratio iobTH takes: the one the ISF takes. While the activity monitor sets the ratio ([monitorApplies]) that is
      * its ratio for the ISF, for activity the activity curve's recovery part only: the effort part is glucose the muscle
-     * takes up without insulin, which the cut basal rate already allows for, and it makes no unit of insulin work better.
-     * Otherwise [sensitivityRatio], a temp target's.
+     * takes up without insulin, which the loop counts as insulin activity (EffortAccounting), and it makes no unit of
+     * insulin work better. Otherwise [sensitivityRatio], a temp target's.
      */
     internal fun iobThRatio(sensitivityRatio: Double, monitorApplies: Boolean): Double =
         if (monitorApplies) preferences.get(DoubleKey.ActivityMonitorIsfRatio) else sensitivityRatio
@@ -819,11 +846,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityEffortWeight = settings.fastWeight
         val activityRecoveryWeight = settings.lateWeight
         val activityFloor = settings.floor
-        val basalGlucose = basalGlucoseAt(dateUtil.now())
-        val curveRatio = ActivityCurve.ratio(pools, activityEffortWeight, activityRecoveryWeight, activityFloor, basalGlucose)
+        val curveRatio = ActivityCurve.ratio(pools, activityRecoveryWeight, activityFloor)
         val curveIsfRatio = ActivityCurve.isfRatio(pools, activityRecoveryWeight)
-        val curveEffortPart = ActivityCurve.effortPart(pools, activityEffortWeight, basalGlucose)
         val curveRecoveryPart = ActivityCurve.recoveryPart(pools, activityRecoveryWeight)
+        // The effort part: the muscle's uptake now, and its course if the activity stopped now, which the loop counts as
+        // insulin activity (EffortAccounting). The last minutes' steps still count in the 5-minute averages ahead.
+        val pending = ActivityCurve.pendingIntensities(lastMinute, minutes, workoutMinutes, workout?.intensity ?: 0.0)
+        val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight)
+        val effortUptake = effortForecast[0]
+        val effortToCome = EffortAccounting.toCome(effortForecast)
         if (!activityHistoryBackfilled) {
             activityHistoryBackfilled = true
             backfillActivityHistory(dateUtil.now(), settings)
@@ -840,7 +871,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             ", workout at intensity ${round(workout.intensity, 1)} until ${dateUtil.timeString(workout.end)}" else ""
         // The share of the muscle's uptake the liver makes up for in a hard workout, while it lasts.
         val adrenalineLog = if (pools.adrenaline >= 0.005) ", liver makes up ${(pools.adrenaline * 100).roundToInt()}% of the uptake" else ""
-        val curveLog = " (effort ${round(curveEffortPart, 2)}, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog)"
+        val curveLog = " (effort ${round(effortUptake, 1)} mg/dL/h, ${round(effortToCome, 1)} mg/dL to come, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)
@@ -881,18 +912,22 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             else                                                     -> 1.0 to "Activity monitor detected neutral state"
         }
         // Activity, now or in the hours before: the curve applies whether or not the phone has moved lately. The basal
-        // rate takes the whole ratio, the ISF and iobTH only its recovery part (ActivityCurve); with the floor set to 1
-        // the basal ratio stays at 1 while the ISF ratio follows the recovery. A high temp target switches the monitor off.
+        // rate, the ISF and iobTH take its recovery part (ActivityCurve); with the floor set to 1 the basal ratio stays at
+        // 1 while the ISF ratio follows the recovery. The effort part is counted as insulin activity instead (invoke). A
+        // high temp target switches the monitor off.
         val monitorOn = activityDetection && !(isTempTarget && target_bg > 99)
         val otherwise = if (monitorOn) otherwiseRatio else null
-        val (activityRatio, activityIsfRatio) = ActivityCurve.applied(pools, basalGlucose, otherwise, settings)
-        // for the loop run to record, so that its ratios can be worked out again when a weight or the floor changes
-        lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, basalGlucose, otherwise)
+        val (activityRatio, activityIsfRatio) = ActivityCurve.applied(pools, otherwise, settings)
+        // the uptake to count, none where the monitor sets nothing
+        lastEffortForecast = if (otherwise == null) null else effortForecast
+        // for the loop run to record, so that its ratios and uptake can be worked out again when a weight or the floor changes
+        lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, otherwise)
         consoleLog.add(
             when {
                 !activityDetection                       -> "Activity monitor disabled in settings$curveLog"
                 !monitorOn                               -> "Activity monitor disabled: tempTarget above 99$curveLog"
-                curveRatio < 1.0 || curveIsfRatio < 1.0  -> "Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog"
+                curveRatio < 1.0 || curveIsfRatio < 1.0 || effortUptake >= ActivityCurve.EFFORT_ACTIVE_MGDL_PER_HOUR ->
+                    "Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog"
                 else                                     -> otherwiseLog
             }
         )
@@ -900,6 +935,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         preferences.put(DoubleKey.ActivityMonitorIsfRatio, activityIsfRatio)
         var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityEffortWeight,\"activity_late_weight\":$activityRecoveryWeight"
         activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"adrenaline\":${pools.adrenaline},\"curve_ratio\":$curveRatio,\"curve_isf_ratio\":$curveIsfRatio,\"activity_ratio\":$activityRatio,\"activity_isf_ratio\":$activityIsfRatio"
+        activityMsg += ",\"effort_uptake\":$effortUptake,\"effort_to_come\":$effortToCome,\"effort_counted\":${otherwise != null}"
         activityMsg += ",\"inactivity_scale_factor\":$inactivity_scale_factor"
         activityMsg += ",\"recentSteps5Minutes\":$recentSteps5Minutes,\"recentSteps10Minutes\":$recentSteps10Minutes,\"recentSteps15Minutes\":$recentSteps15Minutes"
         activityMsg += ",\"recentSteps30Minutes\":$recentSteps30Minutes,\"recentSteps60Minutes\":$recentSteps60Minutes"
@@ -907,17 +943,6 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         activityMsg += ",\"ignore_inactivity_overnight\":$ignore_inactivity_overnight,\"inactivity_idle_start\":$inactivity_idle_start,\"inactivity_idle_end\":$inactivity_idle_end}"
         aapsLogger.debug(LTag.APS, activityMsg)
         return activityRatio
-    }
-
-    /**
-     * What the profile's basal rate clears at [time], mg/dL per hour: its basal rate (U/h) times its ISF (mg/dL/U), as the
-     * profile sets them for that time of day, with the profile percentage and without AutoISF's changes to the ISF. The
-     * working muscle's insulin-free uptake, which the effort alone sets, becomes a share of the basal rate through it
-     * (ActivityCurve.effortPart). 0 without a profile.
-     */
-    internal fun basalGlucoseAt(time: Long): Double {
-        val profile = profileFunction.getProfile(time) ?: return 0.0
-        return profile.getBasal(time) * profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time))
     }
 
     /** The activity curve's settings, held to their ranges. */
@@ -928,19 +953,20 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     /**
      * Works the last two days of activity ratios out again with the settings in force now, from what the activity curve
      * gave each loop run ([activityCurveRuns]): the basal ratios the insulin engine counts the delivered basal against
-     * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory), as the loop
-     * would have set them with these settings. The insulin on board, the graphs and all that is worked out from them are
-     * then calculated again from the first of these runs on. Called when a weight or the floor changes; what the loop
-     * decided then stays as it was.
+     * (ActivityMultiplierHistory), the ISF ratios of the Physical activity graph (ActivityCurveHistory) and the uptake the
+     * deviations take off (ActivityEffortHistory), as the loop would have set them with these settings. The insulin on
+     * board, the deviations, the graphs and all that is worked out from them are then calculated again from the first of
+     * these runs on. Called when a weight or the floor changes; what the loop decided then stays as it was.
      */
     internal fun recomputeActivityHistory() {
         val settings = activitySettings()
         val from = synchronized(activityHistoryLock) {
             val runs = activityCurveRuns.runs()
             if (runs.isEmpty()) return
-            val ratios = runs.map { it.time to ActivityCurve.applied(it.pools, it.basalGlucose, it.otherwise, settings) }
+            val ratios = runs.map { it.time to ActivityCurve.applied(it.pools, it.otherwise, settings) }
             activityMultiplierHistory.replace(ratios.map { (time, applied) -> time to applied.first })
             activityCurveHistory.replace(ratios.map { (time, applied) -> ActivityCurveHistory.Entry(time, applied.second) })
+            activityEffortHistory.replace(runs.map { ActivityEffortHistory.Entry(it.time, ActivityCurve.appliedEffort(it.pools, it.otherwise, settings)) })
             runs.first().time
         }
         aapsLogger.debug(LTag.APS, "Activity ratios worked out again from ${dateUtil.dateAndTimeString(from)} with $settings")
@@ -949,7 +975,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     /**
      * Fills in the two days before the first loop run that recorded them: the runs the activity ratios are worked out
-     * again from ([activityCurveRuns]) and the Physical activity graph's history of the ISF ratio (ActivityCurveHistory).
+     * again from ([activityCurveRuns]), the Physical activity graph's history of the ISF ratio (ActivityCurveHistory) and
+     * the uptake the deviations take off (ActivityEffortHistory).
      * The pools come from the step counts in the database (the phone's or the watch's, whichever was the step source
      * then): each 5-minute count spread evenly over its minutes and run through the same curve, after a day of the counts
      * before it to fill the pools. Spread evenly, stop and go counts less than the loop's minute-by-minute steps make it,
@@ -959,8 +986,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * ratio. Where it applied activity's (below 1), the ISF ratio is the curve's with [settings], and what the monitor
      * would have set without the curve is not known: 1. Elsewhere the ISF ratio is the basal ratio itself, inactivity's,
      * which the ISF took too, or 1; and where the loop applied none, the monitor set none if it is switched off now or a
-     * temp target that switches it off or sets the ratio was in force. Once per app start; what the loop recorded is
-     * never replaced.
+     * temp target that switches it off or sets the ratio was in force. The uptake counts where the monitor set something
+     * and no basal ratio was in force: below 1 the versions before this one cut the basal rate for it instead, which the
+     * insulin engine still counts against (ActivityMultiplierHistory), and above 1 the monitor saw no activity. Once per
+     * app start; what the loop recorded is never replaced.
      */
     internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings) {
         val fiveMinutes = 5 * 60 * 1000L
@@ -968,7 +997,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val isfRecorded = activityCurveHistory.entries(0, Long.MAX_VALUE)
         val isfUntil = isfRecorded.firstOrNull()?.time ?: now
         val runsUntil = activityCurveRuns.firstTime() ?: now
-        val until = max(isfUntil, runsUntil)
+        val effortUntil = activityEffortHistory.firstTime() ?: now
+        val until = maxOf(isfUntil, runsUntil, effortUntil)
         if (until - from < fiveMinutes) return
         val warmUp = 24 * 60 * 60 * 1000L
         // Each record holds the count of the 5-minute block before the one it was taken in. The blocks are centred on the
@@ -986,12 +1016,13 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // a low temp target lowers the sensitivity), as activityMonitor and invoke tell them apart
         val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
         val lowTargetSetsRatio = preferences.get(BooleanKey.ApsAutoIsfLowTtLowersSens)
-        val overriding = if (runsUntil - from < fiveMinutes) emptyList()
+        val overriding = if (max(runsUntil, effortUntil) - from < fiveMinutes) emptyList()
         else persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
             it.target() > Constants.NORMAL_TARGET_MGDL || (lowTargetSetsRatio && it.target() < Constants.NORMAL_TARGET_MGDL)
         }
         val runs = ArrayList<ActivityCurveRuns.Run>()
         val entries = ArrayList<ActivityCurveHistory.Entry>()
+        val efforts = ArrayList<ActivityEffortHistory.Entry>()
         var lastMinute = (from - warmUp) / 60_000L - 1
         var pools = ActivityCurve.State()
         var recorded = 0 // the loop's ISF entry in force, once its record starts
@@ -1007,20 +1038,23 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 while (recorded + 1 < isfRecorded.size && isfRecorded[recorded + 1].time <= time) recorded++
                 isfRecorded[recorded].isfRatio
             }
-            if (time < runsUntil) {
+            if (time < runsUntil || time < effortUntil) {
                 val otherwise = when {
                     basalRatio < 1.0 || isfRatio < 1.0 -> 1.0
                     basalRatio > 1.0                   -> basalRatio
                     !monitorOn || overriding.any { time >= it.timestamp && time < it.end } -> null
                     else                               -> 1.0
                 }
-                runs.add(ActivityCurveRuns.Run(time, pools, basalGlucoseAt(time), otherwise))
+                if (time < runsUntil) runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
+                if (time < effortUntil)
+                    efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))
             }
             time += fiveMinutes
         }
         synchronized(activityHistoryLock) {
-            activityCurveRuns.addEarlier(runs)
-            activityCurveHistory.addEarlier(entries)
+            if (runs.isNotEmpty()) activityCurveRuns.addEarlier(runs)
+            if (entries.isNotEmpty()) activityCurveHistory.addEarlier(entries)
+            if (efforts.isNotEmpty()) activityEffortHistory.addEarlier(efforts)
         }
     }
 

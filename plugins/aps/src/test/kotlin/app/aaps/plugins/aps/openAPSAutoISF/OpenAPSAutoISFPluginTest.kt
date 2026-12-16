@@ -5,6 +5,7 @@ import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.SC
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
@@ -58,6 +59,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     @Mock lateinit var automationStateService: AutomationStateInterface
     @Mock lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     @Mock lateinit var activityCurveHistory: ActivityCurveHistory
+    @Mock lateinit var activityEffortHistory: ActivityEffortHistory
     private lateinit var openAPSAutoISFPlugin: OpenAPSAutoISFPlugin
 
     /** A profile whose basal rate clears 24 mg/dL an hour: 1 U/h at an ISF of 24 mg/dL/U. */
@@ -78,6 +80,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         openAPSAutoISFPlugin.automationStateService = automationStateService
         openAPSAutoISFPlugin.activityMultiplierHistory = activityMultiplierHistory
         openAPSAutoISFPlugin.activityCurveHistory = activityCurveHistory
+        openAPSAutoISFPlugin.activityEffortHistory = activityEffortHistory
         openAPSAutoISFPlugin.context = context
         openAPSAutoISFPlugin.aapsSchedulers = aapsSchedulers
         // no runs of the activity curve recorded yet, and no temp targets
@@ -145,19 +148,21 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn("")
         val lastMinute = StepService.currentMinute() - 1
         StepService.recordWatchMinutes(lastMinute, List(30) { 110 })
-        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5) // at the floor
-        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.97)       // the ISF: the recovery part only
+        // the basal rate and the ISF take the recovery part, while the effort is counted as insulin activity apart
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.97)
+        verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.97)
+        val walkForecast = openAPSAutoISFPlugin.lastEffortForecast!!
+        assertThat(walkForecast[0]).isGreaterThan(60.0)                                       // mg/dL an hour of uptake
+        assertThat(EffortAccounting.toCome(walkForecast)).isWithin(0.3).of(10.1)             // mg/dL still to come
+        assertThat(EffortAccounting.toCome(walkForecast) / walkForecast[0] * 60.0).isWithin(0.1).of(9.5)  // minutes' worth
         // what it leaves for the loop to record gives the same ratios back, and with other settings other ones: the
         // monitor is on, and the phone not carried lately sets no inactivity beside the curve
         val walkRun = openAPSAutoISFPlugin.lastCurveRun!!
         assertThat(walkRun.otherwise).isEqualTo(1.0)
-        assertThat(walkRun.basalGlucose).isEqualTo(24.0)
-        assertThat(ActivityCurve.applied(walkRun.pools, walkRun.basalGlucose, walkRun.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.5))).isEqualTo(0.5 to 0.97)
-        assertThat(ActivityCurve.applied(walkRun.pools, walkRun.basalGlucose, walkRun.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.7))).isEqualTo(0.7 to 0.97)
-        whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
-        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7)
-        // the floor bounds the basal ratio alone: at 1 it leaves the basal rate alone, while the ISF ratio still follows
-        // the recovery
+        assertThat(ActivityCurve.applied(walkRun.pools, walkRun.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.5))).isEqualTo(0.97 to 0.97)
+        assertThat(ActivityCurve.appliedEffort(walkRun.pools, walkRun.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.5))).isWithin(1e-9).of(walkForecast[0])
+        // the floor bounds the basal ratio alone: raised above the recovery part it holds, and at 1 it leaves the basal
+        // rate alone, while the ISF ratio still follows the recovery
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(1.0)
         clearInvocations(preferences)
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.0)
@@ -165,20 +170,26 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.7)
         assertThat(openAPSAutoISFPlugin.activityMonitor(true, 99.0, 120.0, 2)).isEqualTo(1.0) // a high temp target sets it instead
         assertThat(openAPSAutoISFPlugin.lastCurveRun!!.otherwise).isNull()                    // and no settings change that
+        assertThat(openAPSAutoISFPlugin.lastEffortForecast).isNull()                          // so no uptake is counted either
         // A workout marked by hand 20 minutes ago, with no steps at all: the curve applies all the same
         StepService.clear()
         whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn("")
         assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(1.0)
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 20 * 60_000L, now + 70 * 60_000L, 1.0).encode())
-        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.7) // at the floor
-        // 30 minutes of a workout counted (the watch's 10 minutes are still awaited): at 1 the muscle's uptake takes the
-        // basal rate to the floor; at 1.6, hard, the liver makes up for it and the basal rate takes the recovery part
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.98) // a little recovery so far
+        assertThat(openAPSAutoISFPlugin.lastEffortForecast!![0]).isGreaterThan(60.0)           // and the uptake is counted
+        // 30 minutes of a workout counted (the watch's 10 minutes are still awaited): at 1 the muscle takes up glucose
+        // now; at 1.6, hard, the liver makes up for it and it is all still to come
         whenever(preferences.get(DoubleKey.ActivityFloor)).thenReturn(0.5)
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 40 * 60_000L, now + 50 * 60_000L, 1.0).encode())
-        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.5)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.95)
+        assertThat(openAPSAutoISFPlugin.lastEffortForecast!![0]).isGreaterThan(80.0)
         whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkout(now - 40 * 60_000L, now + 50 * 60_000L, 1.6).encode())
-        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.91)
+        assertThat(openAPSAutoISFPlugin.activityMonitor(false, 99.0, 90.0, 2)).isEqualTo(0.93)
         verify(preferences, atLeastOnce()).put(DoubleKey.ActivityMonitorIsfRatio, 0.93)
+        val hard = openAPSAutoISFPlugin.lastEffortForecast!!
+        assertThat(hard[0]).isLessThan(1.0)                                                   // the liver covers it now
+        assertThat(EffortAccounting.toCome(hard)).isGreaterThan(10.0)                         // and it comes after
         StepService.clear()
     }
 
@@ -408,6 +419,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
                 else                                   -> 1.0
             }
         }
+        whenever(activityEffortHistory.firstTime()).thenReturn(null)   // a mock's Long? reads as 0, not as nothing
         val tempTarget = TT(timestamp = now - hour, reason = TT.Reason.ACTIVITY, highTarget = 140.0, lowTarget = 140.0, duration = 2 * hour)
         whenever(persistenceLayer.getTemporaryTargetDataFromTime(any(), any())).thenReturn(Single.just(listOf(tempTarget)))
         openAPSAutoISFPlugin.backfillActivityHistory(now, ActivityCurve.Settings(1.0, 1.0, 0.5))
@@ -432,7 +444,6 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         // the monitor set beside the curve, as far as the loop's record tells
         val runs = openAPSAutoISFPlugin.activityCurveRuns.runs()
         assertThat(runs.map { it.time }).isEqualTo(entries.map { it.time })
-        assertThat(runs.map { it.basalGlucose }.distinct()).containsExactly(24.0)
         for (r in runs) {
             val expected = when {
                 r.time in inactivity                     -> 1.3   // inactivity's ratio, set where the curve gave none
@@ -444,7 +455,13 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         }
         // the walk's pools: worked out again with the same settings they give what the loop applied then
         val walkEnd = runs.first { it.time == (walkBlock + 5) * fiveMinutes }
-        assertThat(ActivityCurve.applied(walkEnd.pools, walkEnd.basalGlucose, walkEnd.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.5))).isEqualTo(0.5 to 0.97)
+        assertThat(ActivityCurve.applied(walkEnd.pools, walkEnd.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.5))).isEqualTo(0.97 to 0.97)
+        // and the uptake the deviations take off: none where the loop cut the basal rate for it instead, which the
+        // insulin engine still counts against
+        val efforts = argumentCaptor<List<ActivityEffortHistory.Entry>>()
+        verify(activityEffortHistory).addEarlier(efforts.capture())
+        assertThat(efforts.firstValue.map { it.time }).isEqualTo(entries.map { it.time })
+        for (e in efforts.firstValue) assertThat(e.uptake).isEqualTo(0.0)
         // once there, they are not worked out a second time
         clearInvocations(activityCurveHistory)
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(entries)
@@ -458,7 +475,8 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         val now = 1_700_000_100_000L
         val before = now - ActivityCurveHistory.KEEP_MS - 300_000L
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(listOf(ActivityCurveHistory.Entry(before, 1.0)))
-        openAPSAutoISFPlugin.activityCurveRuns.record(ActivityCurveRuns.Run(before, ActivityCurve.State(), 24.0, 1.0))
+        whenever(activityEffortHistory.firstTime()).thenReturn(before)
+        openAPSAutoISFPlugin.activityCurveRuns.record(ActivityCurveRuns.Run(before, ActivityCurve.State(), 1.0))
         openAPSAutoISFPlugin.backfillActivityHistory(now, ActivityCurve.Settings(1.0, 1.0, 0.5))
         verify(activityCurveHistory, never()).addEarlier(any())
         verify(persistenceLayer, never()).getStepsCountFromTimeToTime(any(), any())
@@ -466,15 +484,15 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     }
 
     /**
-     * Runs of the activity curve every 5 minutes from [t0] + 5 minutes for two and a half hours, at a basal rate that
-     * clears 24 mg/dL an hour: a brisk 30-minute walk (110 steps a minute) and the two hours after it, the monitor on.
-     * The 29th run had a temp target set the ratio instead; at the 30th, inactivity's ratio was 1.3 beside the curve.
+     * Runs of the activity curve every 5 minutes from [t0] + 5 minutes for two and a half hours: a brisk 30-minute walk
+     * (110 steps a minute) and the two hours after it, the monitor on. The 29th run had a temp target set the ratio
+     * instead; at the 30th, inactivity's ratio was 1.3 beside the curve.
      */
     private fun walkRuns(t0: Long): List<ActivityCurveRuns.Run> {
         val walk = (1L..30L).map { it to 110 }
         return (1..30).map { k ->
             val pools = ActivityCurve.advance(0L, ActivityCurve.State(), 5L * k + 1, walk).second
-            ActivityCurveRuns.Run(t0 + k * 300_000L, pools, 24.0, when (k) { 29 -> null; 30 -> 1.3; else -> 1.0 })
+            ActivityCurveRuns.Run(t0 + k * 300_000L, pools, when (k) { 29 -> null; 30 -> 1.3; else -> 1.0 })
         }
     }
 
@@ -493,45 +511,59 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         rxBus.toObservable(EventNewHistoryData::class.java).subscribe { recalculations.add(it.oldDataTimestamp) }
         val basal = argumentCaptor<List<Pair<Long, Double>>>()
         val isf = argumentCaptor<List<ActivityCurveHistory.Entry>>()
+        val effort = argumentCaptor<List<ActivityEffortHistory.Entry>>()
 
         // with the settings the loop ran on: what it applied then
         stubActivitySettings(1.0, 1.0, 0.5)
         openAPSAutoISFPlugin.recomputeActivityHistory()
         verify(activityMultiplierHistory).replace(basal.capture())
         verify(activityCurveHistory).replace(isf.capture())
+        verify(activityEffortHistory).replace(effort.capture())
         assertThat(basal.lastValue.map { it.first }).isEqualTo(runs.map { it.time })
         assertThat(isf.lastValue.map { it.time }).isEqualTo(runs.map { it.time })
-        assertThat(basal.lastValue[5].second).isEqualTo(0.5)                        // the walk's end: the basal rate at the floor
-        assertThat(isf.lastValue[5].isfRatio).isEqualTo(0.97)                       // the ISF the recovery part only
+        assertThat(effort.lastValue.map { it.time }).isEqualTo(runs.map { it.time })
+        assertThat(basal.lastValue[5].second).isEqualTo(0.97)                       // the walk's end: the recovery part
+        assertThat(isf.lastValue[5].isfRatio).isEqualTo(0.97)                       // which the ISF takes too
+        assertThat(effort.lastValue[5].uptake).isGreaterThan(60.0)                  // and the uptake counted as insulin
         assertThat(basal.lastValue[28].second).isEqualTo(1.0)                       // the temp target's run: none
         assertThat(isf.lastValue[28].isfRatio).isEqualTo(1.0)
+        assertThat(effort.lastValue[28].uptake).isEqualTo(0.0)
         assertThat(isf.lastValue[29].isfRatio).isEqualTo(0.97)                      // two hours on the curve's still
-        // and the insulin on board and the graphs are worked out again from the first run on
+        // and the insulin on board, the deviations and the graphs are worked out again from the first run on
         assertThat(recalculations).containsExactly(t0 + 300_000L)
         val atWeightOne = isf.lastValue
+        // a higher effort weight: more uptake counted, the ratios unchanged
+        stubActivitySettings(2.0, 1.0, 0.5)
+        openAPSAutoISFPlugin.recomputeActivityHistory()
+        verify(activityEffortHistory, times(2)).replace(effort.capture())
+        verify(activityCurveHistory, times(2)).replace(isf.capture())
+        assertThat(effort.lastValue[5].uptake).isGreaterThan(120.0)
+        assertThat(isf.lastValue.map { it.isfRatio }).isEqualTo(atWeightOne.map { it.isfRatio })
 
         // a higher recovery weight: every ISF ratio after the walk lower, the temp target's run still without one
         stubActivitySettings(1.0, 2.0, 0.5)
         openAPSAutoISFPlugin.recomputeActivityHistory()
-        verify(activityMultiplierHistory, times(2)).replace(basal.capture())
-        verify(activityCurveHistory, times(2)).replace(isf.capture())
+        verify(activityMultiplierHistory, times(3)).replace(basal.capture())
+        verify(activityCurveHistory, times(3)).replace(isf.capture())
         for (k in runs.indices) assertThat(isf.lastValue[k].isfRatio).isAtMost(atWeightOne[k].isfRatio)
         assertThat(isf.lastValue[5].isfRatio).isLessThan(0.97)
         assertThat(isf.lastValue[29].isfRatio).isLessThan(0.97)
         assertThat(isf.lastValue[28].isfRatio).isEqualTo(1.0)
         // a higher floor: the walk's end at it
-        stubActivitySettings(1.0, 1.0, 0.7)
+        stubActivitySettings(1.0, 1.0, 0.99)
         openAPSAutoISFPlugin.recomputeActivityHistory()
-        verify(activityMultiplierHistory, times(3)).replace(basal.capture())
-        assertThat(basal.lastValue[5].second).isEqualTo(0.7)
+        verify(activityMultiplierHistory, times(4)).replace(basal.capture())
+        assertThat(basal.lastValue[5].second).isEqualTo(0.99)
         // both weights at 0: the curve gives nothing, and what the monitor set beside it holds, inactivity's at the last run
         stubActivitySettings(0.0, 0.0, 0.5)
         openAPSAutoISFPlugin.recomputeActivityHistory()
-        verify(activityMultiplierHistory, times(4)).replace(basal.capture())
-        verify(activityCurveHistory, times(4)).replace(isf.capture())
+        verify(activityMultiplierHistory, times(5)).replace(basal.capture())
+        verify(activityCurveHistory, times(5)).replace(isf.capture())
+        verify(activityEffortHistory, times(5)).replace(effort.capture())
         assertThat(basal.lastValue.map { it.second }).isEqualTo(List(29) { 1.0 } + 1.3)
         assertThat(isf.lastValue.map { it.isfRatio }).isEqualTo(List(29) { 1.0 } + 1.3)
-        assertThat(recalculations).hasSize(4)
+        assertThat(effort.lastValue.map { it.uptake }.distinct()).containsExactly(0.0)
+        assertThat(recalculations).hasSize(5)
     }
 
     @Test
@@ -546,6 +578,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         for (key in listOf(DoubleKey.ActivityFastWeight, DoubleKey.ActivityLateWeight, DoubleKey.ActivityFloor)) rxBus.send(EventPreferenceChange(key.key))
         verify(activityMultiplierHistory, times(3)).replace(any())
         verify(activityCurveHistory, times(3)).replace(any())
+        verify(activityEffortHistory, times(3)).replace(any())
         // no longer watched once the plugin stops
         openAPSAutoISFPlugin.onStop()
         rxBus.send(EventPreferenceChange(DoubleKey.ActivityFloor.key))
@@ -560,6 +593,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         openAPSAutoISFPlugin.recomputeActivityHistory()
         verify(activityMultiplierHistory, never()).replace(any())
         verify(activityCurveHistory, never()).replace(any())
+        verify(activityEffortHistory, never()).replace(any())
         assertThat(recalculations).isEmpty()
     }
 

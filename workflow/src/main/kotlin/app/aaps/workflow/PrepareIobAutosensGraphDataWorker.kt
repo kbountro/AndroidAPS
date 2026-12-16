@@ -17,6 +17,7 @@ import app.aaps.core.graph.data.PointsWithLabelGraphSeries
 import app.aaps.core.graph.data.ScaledDataPoint
 import app.aaps.core.graph.data.Shape
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
+import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
@@ -63,6 +64,7 @@ class PrepareIobAutosensGraphDataWorker(
     @Inject lateinit var glucoseStatusProvider: GlucoseStatusProvider
     @Inject lateinit var activityCurveHistory: ActivityCurveHistory
     @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
+    @Inject lateinit var activityEffortHistory: ActivityEffortHistory
     private var ctx: Context
 
     init {
@@ -200,7 +202,8 @@ class PrepareIobAutosensGraphDataWorker(
                 val devBgiScale = overviewMenus.isEnabledIn(OverviewMenus.CharType.DEV) == overviewMenus.isEnabledIn(OverviewMenus.CharType.BGI)
                 val deviation = if (devBgiScale) autosensData.deviation else 0.0
                 val sens = autosensData.sens
-                val bgi: Double = iob.activity * sens * 5.0
+                // with the working muscle's uptake the loop counted as insulin activity, as the deviations take it
+                val bgi: Double = iob.activity * sens * 5.0 + (if (time <= now) activityEffortHistory.uptakeAt(time) / 12.0 else 0.0)
                 if (time <= now) bgiArrayHist.add(ScaledDataPoint(time, bgi, data.overviewData.bgiScale))
                 else bgiArrayPrediction.add(ScaledDataPoint(time, bgi, data.overviewData.bgiScale))
                 data.overviewData.maxBGIValue = max(data.overviewData.maxBGIValue, max(abs(bgi), deviation))

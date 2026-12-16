@@ -7,8 +7,10 @@ import kotlin.math.min
 import kotlin.math.round
 
 /**
- * The activity monitor's basal and ISF ratios from the phone's step counts, built from exercise physiology. Steps arrive
- * per minute (StepService) and every minute moves three pools:
+ * The activity monitor's effort and ratios from the phone's step counts, built from exercise physiology: the working
+ * muscle's insulin-free glucose uptake, which the loop counts as insulin activity (EffortAccounting), and the basal and
+ * ISF ratios of the raised insulin sensitivity after. Steps arrive per minute (StepService) and every minute moves three
+ * pools:
  *
  *  - [State.fast]: working muscle's own glucose uptake, which needs no insulin and follows the effort within minutes
  *    (Breton 2008's heart-rate term, with its 5-minute response);
@@ -58,29 +60,32 @@ import kotlin.math.round
  * intensity up to a moderate one, then falls, to none at 80% of the aerobic capacity (Shetty 2016). [State.adrenaline]
  * is the share of the muscle's uptake the liver makes up for: none at [ADRENALINE_FROM], all of it from [ADRENALINE_FULL]
  * on. It follows the workout's own intensity within [ADRENALINE_MINUTES] minutes and fades as fast once the workout ends,
- * while the carry-over pool's uptake goes on: the effort part cuts the basal rate after a hard session rather than during
- * it. Steps never raise it: a runner's cadence hardly differs between an easy jog, which lowers glucose, and a hard run.
+ * while the carry-over pool's uptake goes on: the uptake comes after a hard session rather than during it. Steps never
+ * raise it: a runner's cadence hardly differs between an easy jog, which lowers glucose, and a hard run.
  *
- * The basal ratio is Breton's glucose equation held flat: the muscle's insulin-free uptake, less what the liver makes
- * up for, takes out part of the insulin need and the raised sensitivity divides what is left,
+ * The settings and the loop's log call the curve's two parts effort (from the fast and carry-over pools) and recovery
+ * (from the late pool). The effort part is the muscle's insulin-free uptake, less what the liver makes up for
+ * ([effortUptake]):
  *
- *     basal ratio = max(floor, effort / (1 + lateWeight * LATE_SENSITIVITY * late)),
- *     effort = 1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline) / (basal * ISF), not below 0,
+ *     uptake = fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline), mg/dL per hour.
  *
- * rounded to 0.01, so that the last traces of the late pool count as no activity at all. The uptake depends on the
- * effort alone, in glucose; the profile's basal rate times its ISF, what the basal rate clears per hour, only turns it
- * into the share of the basal rate whose insulin it replaces, so the same walk takes the same insulin off at any hour.
- * The settings and the loop's log call its two parts effort (the numerator, from the fast and carry-over pools:
- * [effortPart]) and recovery (the denominator, from the late pool: [recoveryPart]). The loop puts the basal ratio on the
- * basal rate. The ISF ratio, which iobTH takes too, is the recovery part only, max([ISF_RATIO_FLOOR], recovery part),
- * also rounded ([isfRatio]): the effort part is glucose the muscle takes up without insulin, gone within half an hour
- * of stopping, which the cut basal rate already allows for. It makes no unit of insulin work better: while the insulin
- * on board acts for hours, dividing the ISF by it would tell the loop that all that insulin works up to twice as well,
- * and cutting iobTH by it would count the same glucose a second time.
+ * The loop counts it as insulin activity, now and in its predictions, rather than as a cut in the basal rate
+ * (EffortAccounting): basal held back now acts an hour and more later, while the uptake comes and goes with the effort
+ * itself. It makes no unit of insulin work better either: the insulin on board acts for hours, so dividing the ISF by it
+ * would tell the loop that all that insulin works up to twice as well, and cutting iobTH by it would count the same
+ * glucose a second time. Its forecast is the pools' own course if the activity stopped now ([effortForecast]): no
+ * intensity from the next minute on, the minutes still in the 5-minute average fed in, the adrenaline share fading.
+ * After a quarter of an hour or more of steady movement, that leaves 9.5 minutes' worth of the uptake of the moment to
+ * come, (5 + 10) / 2 + 2: half of the uptake empties with the fast pool's 5 minutes and half with the carry-over pool's
+ * 10, and the average still holds 2 minutes' worth of the last minutes' intensity. Both pools lose a fixed share a
+ * minute, so how full they are does not change it.
  *
- * The floor setting bounds the basal ratio alone: it limits the cut the curve makes ahead of what the CGM shows, which
- * the effort part asks for on any brisk walk, and 1 leaves the basal rate alone. The ISF ratio has a fixed limit of its
- * own, [ISF_RATIO_FLOOR], so that the floor set for the basal rate neither cuts off the recovery nor lets it go further.
+ * The recovery part, 1 / (1 + lateWeight * LATE_SENSITIVITY * late) ([recoveryPart]), is the raised insulin sensitivity
+ * of the hours after. The basal ratio is the recovery part, not below the floor setting ([ratio]); the ISF ratio, which
+ * iobTH takes too, is the recovery part, not below [ISF_RATIO_FLOOR] ([isfRatio]); both rounded to 0.01, so that the last
+ * traces of the late pool count as no activity at all. The loop puts the basal ratio on the basal rate. The floor setting
+ * bounds the basal ratio alone, and 1 leaves the basal rate alone; the ISF ratio has a fixed limit of its own, so that
+ * the floor set for the basal rate neither cuts off the recovery nor lets it go further.
  */
 internal object ActivityCurve {
 
@@ -127,6 +132,19 @@ internal object ActivityCurve {
 
     /** The pools take the average of this many minutes' intensities: the minute's own and those of the minutes before. */
     const val SMOOTHING_MINUTES = 5
+
+    /**
+     * How far [effortForecast] looks ahead, minutes: past the loop's 4 hours of predictions, and long enough for any
+     * uptake to be gone (the carry-over pool keeps e^-36 of it).
+     */
+    const val FORECAST_MINUTES = 360
+
+    /**
+     * From this uptake on, mg/dL per hour, the effort counts as activity where the monitor chooses between the curve and
+     * inactivity ([applied]): the fast and carry-over pools fade without ever reaching 0, and below this their last traces
+     * take up less than 0.05 mg/dL in 5 minutes.
+     */
+    const val EFFORT_ACTIVE_MGDL_PER_HOUR = 0.5
 
     /** The highest intensity a minute counts: running at 180 steps/min, or a workout marked at its top. */
     const val MAX_INTENSITY = 2.0
@@ -288,45 +306,97 @@ internal object ActivityCurve {
     }
 
     /**
-     * The effort part of the ratio: the share of the basal rate left once the insulin the working muscle's uptake replaces
-     * is taken off it, 1 - fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline) / [basalGlucose], not
-     * below 0: the uptake less the share of it the liver makes up for in a hard workout. [basalGlucose] is what the basal
-     * rate clears, mg/dL per hour: the profile's basal rate (U/h) times its ISF (mg/dL/U). The same uptake is a larger
-     * share of a lower basal rate; with no basal rate left to take it off, nothing is left.
+     * The effort part: the working muscle's insulin-free glucose uptake, mg/dL per hour, fastWeight *
+     * [UPTAKE_MGDL_PER_HOUR] * (fast + carry) * (1 - adrenaline), less the share of it the liver makes up for in a hard
+     * workout. The loop counts it as insulin activity (EffortAccounting); see the class description.
      */
-    fun effortPart(state: State, fastWeight: Double, basalGlucose: Double): Double {
-        val uptake = fastWeight * UPTAKE_MGDL_PER_HOUR * (state.fast + state.carry) * (1.0 - state.adrenaline)
-        if (!(uptake > 0.0)) return 1.0
-        if (!(basalGlucose > 0.0)) return 0.0
-        return max(0.0, 1.0 - uptake / basalGlucose)
+    fun effortUptake(state: State, fastWeight: Double): Double =
+        max(0.0, fastWeight * UPTAKE_MGDL_PER_HOUR * (state.fast + state.carry) * (1.0 - state.adrenaline))
+
+    /**
+     * The intensities of the [SMOOTHING_MINUTES] - 1 minutes through [lastMinute], oldest first, which still count in
+     * the averages of the minutes after it: from [minutes], the completed minutes that have steps, as (minute, steps), and
+     * the minutes of a workout marked by hand, [workout], at [workoutIntensity] at least, as [advance] counts them.
+     */
+    fun pendingIntensities(
+        lastMinute: Long, minutes: List<Pair<Long, Int>>, workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
+    ): DoubleArray {
+        val first = lastMinute - (SMOOTHING_MINUTES - 2)
+        val own = DoubleArray(SMOOTHING_MINUTES - 1)
+        for ((minute, n) in minutes) if (minute in first..lastMinute) own[(minute - first).toInt()] = intensity(n.toDouble())
+        if (workoutIntensity > 0.0)
+            for (minute in max(workout.first, first)..min(workout.last, lastMinute)) {
+                val i = (minute - first).toInt()
+                own[i] = max(own[i], min(MAX_INTENSITY, workoutIntensity))
+            }
+        return own
     }
 
     /**
-     * The recovery part of the ratio, 1 / (1 + lateWeight * [LATE_SENSITIVITY] * late): the raised insulin sensitivity of
-     * the hours after.
+     * The effort part's uptake ([effortUptake]), mg/dL per hour, now (index 0, from [state]) and each minute after, up to
+     * [minutes] minutes ahead, if the activity stopped now: no intensity from the next minute on, while [pending], the
+     * intensities of the last minutes ([pendingIntensities]), still count in the 5-minute averages, and the adrenaline
+     * share fades. The fast and carry-over pools move as [step] moves them; the late pool takes no part in the uptake.
+     */
+    fun effortForecast(state: State, pending: DoubleArray, fastWeight: Double, minutes: Int = FORECAST_MINUTES): DoubleArray {
+        val out = DoubleArray(minutes + 1)
+        val keepFast = exp(-1.0 / FAST_MINUTES)
+        val keepCarry = exp(-1.0 / CARRY_MINUTES)
+        val keepAdrenaline = exp(-1.0 / ADRENALINE_MINUTES)
+        var fast = state.fast
+        var carry = state.carry
+        var adrenaline = state.adrenaline
+        out[0] = effortUptake(state, fastWeight)
+        for (k in 1..minutes) {
+            // minute k's average holds the minutes k - 4 to k from now: those up to now from pending, the later ones none
+            var sum = 0.0
+            for (j in 0 until SMOOTHING_MINUTES) {
+                val p = pending.size - 1 + k - j
+                if (p in 0 until pending.size) sum += pending[p]
+            }
+            val u = sum / SMOOTHING_MINUTES
+            fast = u + (fast - u) * keepFast
+            carry = u + (carry - u) * keepCarry
+            adrenaline *= keepAdrenaline
+            out[k] = effortUptake(State(fast, carry, 0.0, adrenaline), fastWeight)
+        }
+        return out
+    }
+
+    /**
+     * The recovery part, 1 / (1 + lateWeight * [LATE_SENSITIVITY] * late): the raised insulin sensitivity of the hours
+     * after.
      */
     fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * LATE_SENSITIVITY * state.late)
 
-    /** The basal ratio, not below [floor], the floor setting; see the class description. [basalGlucose] as for [effortPart]. */
-    fun ratio(state: State, fastWeight: Double, lateWeight: Double, floor: Double, basalGlucose: Double): Double =
-        limited(effortPart(state, fastWeight, basalGlucose) * recoveryPart(state, lateWeight), floor)
+    /** The basal ratio: the recovery part, not below [floor], the floor setting; see the class description. */
+    fun ratio(state: State, lateWeight: Double, floor: Double): Double = limited(recoveryPart(state, lateWeight), floor)
 
-    /** The ISF ratio, which iobTH takes too: the recovery part only, not below [ISF_RATIO_FLOOR]; see the class description. */
+    /** The ISF ratio, which iobTH takes too: the recovery part, not below [ISF_RATIO_FLOOR]; see the class description. */
     fun isfRatio(state: State, lateWeight: Double): Double = limited(recoveryPart(state, lateWeight), ISF_RATIO_FLOOR)
 
     /**
      * The basal and ISF ratios the activity monitor sets from [state]: the curve's, [ratio] and [isfRatio], while either
-     * is below 1, and otherwise [otherwise] for both, the ratio it sets without the curve (inactivity's, or 1). 1 and 1
-     * when [otherwise] is null: the monitor sets none (switched off, or a temp target sets the ratio instead). The loop
-     * decides with it on every run, and the recorded runs are worked out again with it when a weight or the floor changes
-     * (ActivityCurveRuns), so that both give the same.
+     * is below 1 or the effort is under way (an uptake of [EFFORT_ACTIVE_MGDL_PER_HOUR] or more), and otherwise
+     * [otherwise] for both, the ratio it sets without the curve (inactivity's, or 1). 1 and 1 when [otherwise] is null:
+     * the monitor sets none (switched off, or a temp target sets the ratio instead). The loop decides with it on every
+     * run, and the recorded runs are worked out again with it when a weight or the floor changes (ActivityCurveRuns), so
+     * that both give the same.
      */
-    fun applied(state: State, basalGlucose: Double, otherwise: Double?, settings: Settings): Pair<Double, Double> {
+    fun applied(state: State, otherwise: Double?, settings: Settings): Pair<Double, Double> {
         if (otherwise == null) return 1.0 to 1.0
-        val basal = ratio(state, settings.fastWeight, settings.lateWeight, settings.floor, basalGlucose)
+        val basal = ratio(state, settings.lateWeight, settings.floor)
         val isf = isfRatio(state, settings.lateWeight)
-        return if (basal < 1.0 || isf < 1.0) basal to isf else otherwise to otherwise
+        val moving = effortUptake(state, settings.fastWeight) >= EFFORT_ACTIVE_MGDL_PER_HOUR
+        return if (basal < 1.0 || isf < 1.0 || moving) basal to isf else otherwise to otherwise
     }
+
+    /**
+     * The uptake the loop counts from [state] ([effortUptake]): none where the monitor sets nothing ([otherwise] null:
+     * switched off, or a temp target sets the ratio instead), as [applied] sets no ratio there.
+     */
+    fun appliedEffort(state: State, otherwise: Double?, settings: Settings): Double =
+        if (otherwise == null) 0.0 else effortUptake(state, settings.fastWeight)
 
     /** The curve's settings: the effort (fast) weight, 0 to 2, the recovery (late) weight, 0 to 5, and the floor, 0.2 to 1. */
     data class Settings(val fastWeight: Double, val lateWeight: Double, val floor: Double) {
