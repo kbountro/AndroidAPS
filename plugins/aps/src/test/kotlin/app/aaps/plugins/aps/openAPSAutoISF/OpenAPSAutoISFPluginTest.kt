@@ -471,6 +471,42 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun afterAnInstallTheTwoDaysComeFromTheStepCountsAlone() {
+        // a new install: the loop's own records are gone with the preferences, while the step counts stay in the database
+        val fiveMinutes = 300_000L
+        val now = 1_700_000_100_000L / fiveMinutes * fiveMinutes
+        stubProfileClearing24()
+        whenever(preferences.get(BooleanKey.ApsActivityDetection)).thenReturn(true)
+        val walkBlock = now / fiveMinutes - 40      // a 30-minute walk at 110 steps a minute, about 3 hours ago
+        whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenReturn(
+            (0L until 6L).map { k ->
+                SC(
+                    duration = fiveMinutes, timestamp = (walkBlock + k + 1) * fiveMinutes, steps5min = 550, steps10min = 0,
+                    steps15min = 0, steps30min = 0, steps60min = 0, steps180min = 0, device = "watch"
+                )
+            }
+        )
+        whenever(activityCurveHistory.entries(any(), any())).thenReturn(emptyList())
+        whenever(activityEffortHistory.firstTime()).thenReturn(null)
+        // nothing recorded: multiplierAt gives 1 for every minute, as it does where no stretch was ever applied
+        whenever(activityMultiplierHistory.multiplierAt(any())).thenReturn(1.0)
+        openAPSAutoISFPlugin.backfillActivityHistory(now, ActivityCurve.Settings(1.0, 1.0, 0.5))
+
+        // the ISF ratio of the two days is the curve's own, worked out from those step counts: the walk's recovery shows
+        val isf = argumentCaptor<List<ActivityCurveHistory.Entry>>()
+        verify(activityCurveHistory).addEarlier(isf.capture())
+        val entries = isf.firstValue
+        assertThat(entries).hasSize(48 * 12)
+        val atWalkEnd = entries.first { it.time == (walkBlock + 6) * fiveMinutes }
+        assertThat(atWalkEnd.isfRatio).isLessThan(1.0)
+        assertThat(entries.filter { it.time < walkBlock * fiveMinutes }.map { it.isfRatio }.distinct()).containsExactly(1.0)
+        // and the uptake the deviations take off is the walk's own
+        val efforts = argumentCaptor<List<ActivityEffortHistory.Entry>>()
+        verify(activityEffortHistory).addEarlier(efforts.capture())
+        assertThat(efforts.firstValue.first { it.time == (walkBlock + 6) * fiveMinutes }.uptake).isGreaterThan(10.0)
+    }
+
+    @Test
     fun nothingIsWorkedOutWhileTheLoopsOwnRecordsCoverTheTwoDays() {
         val now = 1_700_000_100_000L
         val before = now - ActivityCurveHistory.KEEP_MS - 300_000L

@@ -982,13 +982,16 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * before it to fill the pools. Spread evenly, stop and go counts less than the loop's minute-by-minute steps make it,
      * and a workout marked by hand is not in them.
      *
-     * What else the loop applied then comes from its record of the basal ratio (ActivityMultiplierHistory) and of the ISF
-     * ratio. Where it applied activity's (below 1), the ISF ratio is the curve's with [settings], and what the monitor
-     * would have set without the curve is not known: 1. Elsewhere the ISF ratio is the basal ratio itself, inactivity's,
-     * which the ISF took too, or 1; and where the loop applied none, the monitor set none if it is switched off now or a
-     * temp target that switches it off or sets the ratio was in force. The uptake counts where the monitor set something
-     * and no basal ratio was in force: below 1 the versions before this one cut the basal rate for it instead, which the
-     * insulin engine still counts against (ActivityMultiplierHistory), and above 1 the monitor saw no activity. Once per
+     * The ISF ratio is the curve's own with [settings], from those pools ([ActivityCurve.applied]), so that a new install,
+     * whose preferences hold none of the loop's records, still shows the two days the step counts cover. What the monitor
+     * set beside the curve comes from the loop's record of the basal ratio (ActivityMultiplierHistory), as far as it
+     * tells: where it applied inactivity's (above 1), that; where it applied activity's (below 1), 1, since what it would
+     * have set beside the curve is not known; and where it applied none, none at all if the monitor is switched off now or
+     * a temp target that switches it off or sets the ratio was in force then, so that those stretches stay at 1. The
+     * uptake counts wherever no basal ratio was in force: below 1 the versions before this one cut the basal rate for the
+     * effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity. The basal
+     * ratio itself is never worked out again: the loop really delivered against the rate it knew, which the insulin engine
+     * counts the delivered basal against, so the graph's basal line stays at 1 over a time the loop did not run. Once per
      * app start; what the loop recorded is never replaced.
      */
     internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings) {
@@ -1016,8 +1019,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // a low temp target lowers the sensitivity), as activityMonitor and invoke tell them apart
         val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
         val lowTargetSetsRatio = preferences.get(BooleanKey.ApsAutoIsfLowTtLowersSens)
-        val overriding = if (max(runsUntil, effortUntil) - from < fiveMinutes) emptyList()
-        else persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
+        val overriding = persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
             it.target() > Constants.NORMAL_TARGET_MGDL || (lowTargetSetsRatio && it.target() < Constants.NORMAL_TARGET_MGDL)
         }
         val runs = ArrayList<ActivityCurveRuns.Run>()
@@ -1032,23 +1034,22 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             lastMinute = advanced.first
             pools = advanced.second
             val basalRatio = activityMultiplierHistory.multiplierAt(time)
+            // what the monitor set beside the curve, as far as the loop's record of the basal ratio tells
+            val otherwise = when {
+                basalRatio > 1.0 -> basalRatio   // inactivity's ratio
+                basalRatio < 1.0 -> 1.0          // activity: what it would have set beside the curve is not known
+                !monitorOn || overriding.any { time >= it.timestamp && time < it.end } -> null
+                else             -> 1.0
+            }
             val isfRatio = if (time < isfUntil)
-                (if (basalRatio < 1.0) ActivityCurve.isfRatio(pools, settings.lateWeight) else basalRatio).also { entries.add(ActivityCurveHistory.Entry(time, it)) }
+                ActivityCurve.applied(pools, otherwise, settings).second.also { entries.add(ActivityCurveHistory.Entry(time, it)) }
             else {
                 while (recorded + 1 < isfRecorded.size && isfRecorded[recorded + 1].time <= time) recorded++
                 isfRecorded[recorded].isfRatio
             }
-            if (time < runsUntil || time < effortUntil) {
-                val otherwise = when {
-                    basalRatio < 1.0 || isfRatio < 1.0 -> 1.0
-                    basalRatio > 1.0                   -> basalRatio
-                    !monitorOn || overriding.any { time >= it.timestamp && time < it.end } -> null
-                    else                               -> 1.0
-                }
-                if (time < runsUntil) runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
-                if (time < effortUntil)
-                    efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))
-            }
+            if (time < runsUntil) runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
+            if (time < effortUntil)
+                efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))
             time += fiveMinutes
         }
         synchronized(activityHistoryLock) {

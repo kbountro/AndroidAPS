@@ -764,12 +764,16 @@ from each loop run in the preferences for two days (`ActivityCurveHistory`, at m
 minutes, a stretch of equal values as its first and last entry) rather than in the database: a new
 database column needs a migration, and installing a build without it afterwards would make Room drop
 and rebuild the whole database (it falls back to that whenever a migration is missing). For the time
-before the first loop run that recorded it, it is worked out once per app start beside the recorded
-basal ratio: where that shows activity, from the step counts in the database, the phone's or the
-watch's 5-minute counts, each spread evenly over its minutes and run through the same curve with the
-current recovery weight and floor, after a day of counts before it to fill the pools; elsewhere it is
-the basal ratio itself. So after an update or a new install the graph shows the last two days at once;
-spread evenly, stop and go comes out lower there than in the loop's own record, and what the loop
+before the first loop run that recorded it, it is worked out once per app start from the step counts in
+the database, the phone's or the watch's 5-minute counts, each spread evenly over its minutes and run
+through the same curve with the current recovery weight and floor, after a day of counts before it to
+fill the pools. So after an update or a new install the graph shows the last two days at once, from the
+steps alone: a new install keeps the database but not the loop's own records, which the preferences hold
+and no settings export carries. The basal line stays at 1 over a time the loop did not run, since the
+loop delivered against the rate it knew and the insulin engine counts the delivered basal against that;
+where the loop's record does show a ratio, it decides what the monitor set beside the curve (inactivity's
+where it applied that, and none at all where a temp target or a monitor switched off left it none).
+Spread evenly, stop and go comes out lower there than in the loop's own minutes, and what the loop
 recorded is not replaced, unless a weight or the floor changes (below). The entries of the versions
 that kept the two parts instead are dropped and worked out again this way. The graph runs from 0 to 0.2 above
 its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
@@ -839,7 +843,7 @@ For the time before this version recorded its first run, the runs are worked out
 from the stored step counts, as the graph's ISF ratio is (above): spread evenly over each 5 minutes,
 which counts stop and go lower than the loop's own minutes, and without the workouts marked by hand.
 What the monitor set beside the curve then comes from what the loop recorded: where it applied
-activity's ratio, 1; where it applied inactivity's, that; where it applied none, none if the monitor is
+inactivity's ratio, that; where it applied activity's, 1; where it applied none, none if the monitor is
 switched off now or a temp target that switches it off (above 99 mg/dL) or sets the ratio (below 99, if
 a low temp target lowers the sensitivity) was in force then, and 1 otherwise. So a change right after
 the update reworks the whole two days as well.
