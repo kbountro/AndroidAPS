@@ -986,10 +986,11 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * whose preferences hold none of the loop's records, still shows the two days the step counts cover. What the monitor
      * set beside the curve comes from the loop's record of the basal ratio (ActivityMultiplierHistory), as far as it
      * tells: where it applied inactivity's (above 1), that; where it applied activity's (below 1), 1, since what it would
-     * have set beside the curve is not known; and where it applied none, none at all if the monitor is switched off now or
-     * a temp target that switches it off or sets the ratio was in force then, so that those stretches stay at 1. The
-     * uptake counts wherever no basal ratio was in force: below 1 the versions before this one cut the basal rate for the
-     * effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity.
+     * have set beside the curve is not known; and otherwise 1, unless the monitor is switched off now, when the curve sets
+     * nothing at all. A temp target in force then is no reason to leave a stretch out: the curve says what the basal need
+     * was, and a target is not a need, so the basal withheld below that need over a high target counts as it does
+     * anywhere. The uptake counts wherever no basal ratio was in force: below 1 the versions before this one cut the basal
+     * rate for the effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity.
      *
      * The basal ratio is worked out again too (ActivityMultiplierHistory), for every slot the steps cover. The insulin
      * engine counts the basal delivered in a past minute against the profile rate times that multiplier, so without it the
@@ -1021,13 +1022,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             val perMinute = (steps / 5.0).roundToInt()
             (5 * block - 2..5 * block + 2).map { it to perMinute }
         }.filter { it.second > 0 }
-        // the temp targets that switch the monitor off (above the normal target) or set the ratio instead (below it, if
-        // a low temp target lowers the sensitivity), as activityMonitor and invoke tell them apart
         val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
-        val lowTargetSetsRatio = preferences.get(BooleanKey.ApsAutoIsfLowTtLowersSens)
-        val overriding = persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
-            it.target() > Constants.NORMAL_TARGET_MGDL || (lowTargetSetsRatio && it.target() < Constants.NORMAL_TARGET_MGDL)
-        }
         val runs = ArrayList<ActivityCurveRuns.Run>()
         val entries = ArrayList<ActivityCurveHistory.Entry>()
         val efforts = ArrayList<ActivityEffortHistory.Entry>()
@@ -1045,7 +1040,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             val otherwise = when {
                 basalRatio > 1.0 -> basalRatio   // inactivity's ratio
                 basalRatio < 1.0 -> 1.0          // activity: what it would have set beside the curve is not known
-                !monitorOn || overriding.any { time >= it.timestamp && time < it.end } -> null
+                !monitorOn       -> null         // the monitor switched off: the curve sets nothing at all
                 else             -> 1.0
             }
             val applied = ActivityCurve.applied(pools, otherwise, settings)

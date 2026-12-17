@@ -784,9 +784,11 @@ install right after a walk would have the loop making up insulin it deliberately
 states what the basal need was, whatever was delivering at the time: basal given above that need was on
 board and acted, whether a loop knew it or not, so the reconstruction asks only what the steps say and
 not whether AutoISF was running. The insulin on board and the deviations are worked out again from the
-first slot filled, a few seconds after the app starts. What is reconstructed is the current build's curve
-with the current settings, not whatever an older build applied then, and a stretch over which a temp
-target set the ratio instead stays at 1, as it does while the loop runs. The entries of the versions
+first slot filled, a few seconds after the app starts. A stretch over which a temp target held is not left
+out either: a target is not a basal need, so the basal withheld below the need over a high target counts
+as it does anywhere, which is what AAPS does with it once the target ends in any case. What is
+reconstructed is the current build's curve with the current settings, not whatever an older build applied
+then, and with the activity monitor switched off nothing is written at all. The entries of the versions
 that kept the two parts instead are dropped and worked out again this way. The graph runs from 0 to 0.2 above
 its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
 top edge. Adding the graph keeps the graph menu's earlier choices: a new graph type now starts off

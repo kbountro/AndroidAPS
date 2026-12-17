@@ -3,7 +3,6 @@ package app.aaps.plugins.aps.openAPSAutoISF
 import app.aaps.core.data.aps.SMBDefaults
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.SC
-import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
@@ -408,7 +407,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenReturn(counts)
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(emptyList())
         // the basal ratio the loop recorded: inactivity a day ago, the walk's activity from its start until an hour ago,
-        // then a high temp target that switched the monitor off
+        // then a high temp target, over which the loop recorded none
         val walkStart = (walkBlock * 5 - 2) * 60_000L
         val inactivity = (now - 24 * hour) until (now - 23 * hour)
         whenever(activityMultiplierHistory.multiplierAt(any())).thenAnswer {
@@ -420,8 +419,6 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
             }
         }
         whenever(activityEffortHistory.firstTime()).thenReturn(null)   // a mock's Long? reads as 0, not as nothing
-        val tempTarget = TT(timestamp = now - hour, reason = TT.Reason.ACTIVITY, highTarget = 140.0, lowTarget = 140.0, duration = 2 * hour)
-        whenever(persistenceLayer.getTemporaryTargetDataFromTime(any(), any())).thenReturn(Single.just(listOf(tempTarget)))
         openAPSAutoISFPlugin.backfillActivityHistory(now, ActivityCurve.Settings(1.0, 1.0, 0.5))
 
         // the graph's ISF ratio, every 5 minutes of the two days before now, the history having nothing yet
@@ -437,8 +434,12 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         // near its end and still two hours on
         assertThat(entries.first { it.time == (walkBlock + 5) * fiveMinutes }.isfRatio).isEqualTo(0.97)
         assertThat(entries.first { it.time == now - hour - fiveMinutes }.isfRatio).isEqualTo(0.97)
-        // and 1 while the temp target held
-        for (e in entries.filter { it.time >= now - hour }) assertThat(e.isfRatio).isEqualTo(1.0)
+        // and the curve's own while the temp target held too: a target is not a basal need, so the stretch is not left
+        // out; the recovery fades over that hour, from 0.97 toward 1
+        for (e in entries.filter { it.time >= now - hour }) {
+            assertThat(e.isfRatio).isAtLeast(0.97)
+            assertThat(e.isfRatio).isLessThan(1.0)
+        }
 
         // and the runs to work the ratios out again from, as many: the curve's pools, what the basal rate clears, and what
         // the monitor set beside the curve, as far as the loop's record tells
@@ -448,7 +449,6 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
             val expected = when {
                 r.time in inactivity                     -> 1.3   // inactivity's ratio, set where the curve gave none
                 r.time >= walkStart && r.time < now - hour -> 1.0 // the curve's applied: what the monitor set beside it is not known
-                r.time >= now - hour                     -> null  // switched off by the temp target: no settings change that
                 else                                     -> 1.0   // the monitor on, with nothing to set
             }
             assertThat(r.otherwise).isEqualTo(expected)
@@ -457,11 +457,15 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         val walkEnd = runs.first { it.time == (walkBlock + 5) * fiveMinutes }
         assertThat(ActivityCurve.applied(walkEnd.pools, walkEnd.otherwise, ActivityCurve.Settings(1.0, 1.0, 0.5))).isEqualTo(0.97 to 0.97)
         // and the uptake the deviations take off: none where the loop cut the basal rate for it instead, which the
-        // insulin engine still counts against
+        // insulin engine still counts against, and the curve's own elsewhere, here the walk's last traces
         val efforts = argumentCaptor<List<ActivityEffortHistory.Entry>>()
         verify(activityEffortHistory).addEarlier(efforts.capture())
         assertThat(efforts.firstValue.map { it.time }).isEqualTo(entries.map { it.time })
-        for (e in efforts.firstValue) assertThat(e.uptake).isEqualTo(0.0)
+        for (e in efforts.firstValue) {
+            val cut = e.time in inactivity || (e.time >= walkStart && e.time < now - hour)
+            if (cut) assertThat(e.uptake).isEqualTo(0.0) else assertThat(e.uptake).isAtLeast(0.0)
+        }
+        assertThat(efforts.firstValue.maxOf { it.uptake }).isLessThan(1.0)   // the walk itself is counted nowhere here
         // once there, they are not worked out a second time
         clearInvocations(activityCurveHistory)
         whenever(activityCurveHistory.entries(any(), any())).thenReturn(entries)
