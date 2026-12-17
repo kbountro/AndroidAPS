@@ -802,10 +802,27 @@ The effort part is glucose the working muscle takes up without insulin, so the l
 activity rather than as a cut in the basal rate (`EffortAccounting` in plugins/aps). Each run takes the
 uptake of its own minute into the BGI, where it explains the fall in glucose as it happens instead of
 leaving it in the deviations, and the glucose still to come into the predictions and the insulin on
-board. Its forecast is the curve's own course if the activity stopped at that minute: no intensity from
-the next minute on, with the minutes still inside the 5-minute average fed in and the adrenaline share
-fading. The loop predicts as if nothing new happens, for insulin and carbs alike, and every run starts
+board. Its forecast takes the effort to carry on at its current pace for a while and then fade: the
+minutes still inside the 5-minute average are fed in, the adrenaline share fades, and every run starts
 again from the pools as they are, so a walk that goes on is counted as it goes on.
+
+How long it carries on is a setting, 20 minutes by default, and a workout marked by hand uses its own
+remaining time instead, which beats any average. At 0 the forecast is the pools' own course if the
+activity stopped this minute, which leaves 9.5 minutes' worth of the uptake of the moment to come: that is
+the accounting, what the pools already hold, but it is not what the loop should predict. oref projects an
+unexplained fall for 30 minutes into eventual BG and fades it over an hour in the prediction lines, 27.5
+minutes' worth, so taking the effort out of the deviations and forecasting it at 9.5 minutes left the loop
+acting on a third of the fall a walk produces.
+
+The default is measured rather than borrowed. In 17,265 fully observed movement bouts of 41 people in
+BrisT1D and HUPA-UCM, from 5-minute step counts, bout durations are heavily skewed (median 10 minutes,
+mean 13.5, 99th 75) and the mean time a bout still has to run rises with how long it has already run, from
+16 minutes at 5 elapsed to 29 at an hour. Split by pace, though, that rise is all in the slow stepping: a
+bout above 110 steps a minute had 19 minutes left to run on average and that hardly moved with elapsed
+time (18.4 minutes at 5 elapsed, 19.9 at 20, 19.8 at 45). So for the intensities whose uptake matters a
+constant is the measured answer, and 20 minutes is it; slow stepping lengthens as it goes (12.5 + 0.28 per
+minute elapsed) and its uptake is small in any case. A proportional rule, expecting as long again as you
+have already had, fits the same data four times worse than the constant.
 
 After a quarter of an hour or more of steady movement the forecast leaves 9.5 minutes' worth of the
 uptake of the moment still to come, (5 + 10) / 2 + 2: half of the uptake empties with the effort pool's 5

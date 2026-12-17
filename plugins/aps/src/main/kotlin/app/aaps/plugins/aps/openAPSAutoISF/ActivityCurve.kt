@@ -140,6 +140,12 @@ internal object ActivityCurve {
     const val FORECAST_MINUTES = 360
 
     /**
+     * The longest the effort is taken to carry on, minutes, whatever the setting or a marked workout's own end says: beyond
+     * it the insulin the uptake stands for would dwarf what a loop run can act on.
+     */
+    const val CARRY_ON_MAX_MINUTES = 60
+
+    /**
      * From this uptake on, mg/dL per hour, the effort counts as activity where the monitor chooses between the curve and
      * inactivity ([applied]): the fast and carry-over pools fade without ever reaching 0, and below this their last traces
      * take up less than 0.05 mg/dL in 5 minutes.
@@ -334,11 +340,24 @@ internal object ActivityCurve {
 
     /**
      * The effort part's uptake ([effortUptake]), mg/dL per hour, now (index 0, from [state]) and each minute after, up to
-     * [minutes] minutes ahead, if the activity stopped now: no intensity from the next minute on, while [pending], the
-     * intensities of the last minutes ([pendingIntensities]), still count in the 5-minute averages, and the adrenaline
-     * share fades. The fast and carry-over pools move as [step] moves them; the late pool takes no part in the uptake.
+     * [minutes] minutes ahead: the effort carries on at the last minute's intensity for [carryOn] minutes and then stops,
+     * while [pending], the intensities of the last minutes ([pendingIntensities]), still counts in the 5-minute averages,
+     * and the adrenaline share fades. The fast and carry-over pools move as [step] moves them; the late pool takes no part
+     * in the uptake.
+     *
+     * With [carryOn] 0 the forecast is the pools' own course if the activity stopped this minute, which leaves 9.5 minutes'
+     * worth of the uptake of the moment still to come. That is the accounting: what the pools already hold. It is not what
+     * the loop should predict, since a bout under way usually has minutes left to run, and it left the loop with a third of
+     * the fall that reaches it through a deviation today. In 17,265 movement bouts of 41 people in BrisT1D and HUPA-UCM,
+     * the mean remaining duration of a bout above 110 steps a minute was 19 minutes and hardly moved with how long it had
+     * already run (18.4 minutes at 5 minutes elapsed, 19.9 at 20, 19.8 at 45), so a constant is the measured answer for the
+     * intensities whose uptake matters. Only slow stepping lengthens as it goes (12.5 + 0.28 per minute elapsed), and there
+     * the uptake is small in any case. A workout marked by hand states its own end instead, which is better than any
+     * average, so the caller passes what is left of it.
      */
-    fun effortForecast(state: State, pending: DoubleArray, fastWeight: Double, minutes: Int = FORECAST_MINUTES): DoubleArray {
+    fun effortForecast(
+        state: State, pending: DoubleArray, fastWeight: Double, carryOn: Int = 0, minutes: Int = FORECAST_MINUTES
+    ): DoubleArray {
         val out = DoubleArray(minutes + 1)
         val keepFast = exp(-1.0 / FAST_MINUTES)
         val keepCarry = exp(-1.0 / CARRY_MINUTES)
@@ -347,12 +366,15 @@ internal object ActivityCurve {
         var carry = state.carry
         var adrenaline = state.adrenaline
         out[0] = effortUptake(state, fastWeight)
+        // the effort carrying on: the last minute's intensity for carryOn minutes past the pending ones
+        val ahead = if (carryOn > 0 && pending.isNotEmpty()) DoubleArray(carryOn) { pending.last() } else DoubleArray(0)
         for (k in 1..minutes) {
-            // minute k's average holds the minutes k - 4 to k from now: those up to now from pending, the later ones none
+            // minute k's average holds the minutes k - 4 to k from now: the pending ones, then those it carries on for
             var sum = 0.0
             for (j in 0 until SMOOTHING_MINUTES) {
                 val p = pending.size - 1 + k - j
                 if (p in 0 until pending.size) sum += pending[p]
+                else if (p >= pending.size && p - pending.size < ahead.size) sum += ahead[p - pending.size]
             }
             val u = sum / SMOOTHING_MINUTES
             fast = u + (fast - u) * keepFast

@@ -464,6 +464,40 @@ class ActivityCurveTest {
     }
 
     @Test
+    fun theEffortCarriedOnHoldsTheUptakeUpForThoseMinutes() {
+        // 30 minutes at 130 steps/min (intensity 1), the walk taken to carry on
+        val walked = run(minutes(130, 30)).last()
+        val pending = DoubleArray(ActivityCurve.SMOOTHING_MINUTES - 1) { 1.0 }
+        val stopNow = ActivityCurve.effortForecast(walked, pending, 1.0)
+        for (carryOn in listOf(10, 20, 30)) {
+            val fc = ActivityCurve.effortForecast(walked, pending, 1.0, carryOn)
+            // it holds at the uptake of the moment while it carries on, creeping up as the pools finish filling, and
+            // then fades as stopping does
+            assertThat(fc[carryOn]).isAtLeast(fc[0] * 0.99)
+            assertThat(fc[carryOn]).isAtMost(fc[0] * 1.06)
+            assertThat(fc[carryOn + 60]).isLessThan(0.05 * fc[0])
+            // what is still to come is the carried-on minutes plus the 9.5 the pools hold, and a little more as they fill
+            val minutes = EffortAccounting.toCome(fc) / fc[0] * 60.0
+            assertThat(minutes).isAtLeast(carryOn + 9.0)
+            assertThat(minutes).isAtMost(carryOn + 11.0)
+        }
+        // 0 is the stop-now forecast, and the carried-on minutes only ever add
+        assertThat(ActivityCurve.effortForecast(walked, pending, 1.0, 0).toList()).isEqualTo(stopNow.toList())
+        val longer = ActivityCurve.effortForecast(walked, pending, 1.0, 20)
+        for (k in stopNow.indices) assertThat(longer[k]).isAtLeast(stopNow[k] - 1e-9)
+    }
+
+    @Test
+    fun nothingIsCarriedOnOnceTheStepsHaveStopped() {
+        // the effort carries on at the last minute's intensity: after a pause that is none, whatever the setting says
+        val walked = run(minutes(110, 30) + minutes(0, 5)).last()
+        val pending = ActivityCurve.pendingIntensities(35, (1L..30L).map { it to 110 })
+        assertThat(pending.toList()).containsExactly(0.0, 0.0, 0.0, 0.0)
+        assertThat(ActivityCurve.effortForecast(walked, pending, 1.0, 30).toList())
+            .isEqualTo(ActivityCurve.effortForecast(walked, pending, 1.0, 0).toList())
+    }
+
+    @Test
     fun aShortBoutsUptakeStillRisesAfterItStops() {
         // the smoothing holds back most of a short bout's work: it reaches the pools after the steps stop
         for ((length, expected) in listOf(60 to 9.51, 20 to 9.54, 10 to 10.05, 5 to 12.74, 1 to 35.68)) {

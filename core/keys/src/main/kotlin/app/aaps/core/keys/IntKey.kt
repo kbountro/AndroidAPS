@@ -58,6 +58,11 @@ enum class IntKey(
     FslMaxSmoothGap("Exp1SmoothGap", 20, 10, 60, defaultedBySM = true),
     FslCalibrationDuration("Calibration_Duration", 20, 20, 20, defaultedBySM = true),   // effectively frozen
 
+    // How long the activity curve's effort part is taken to carry on at its current intensity before it fades, in the
+    // loop's predictions and insulin on board (ActivityCurve.effortForecast in plugins/aps). 0 forecasts the pools' own
+    // course from this minute on. The default is the mean remaining duration of a brisk bout measured in free-living step
+    // data, which hardly depends on how long the bout has already run. A workout marked by hand uses its own end instead.
+    ActivityEffortCarryOn("activity_effort_carry_on", 20, 0, 60, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
     ActivityMonitorIdleStart("inactivity_idle_start", 22, 0, 23, defaultedBySM=true, dependency = BooleanKey.ActivityMonitorOvernight),
     ActivityMonitorIdleEnd("inactivity_idle_end", 6, 0, 23, defaultedBySM=true, dependency = BooleanKey.ActivityMonitorOvernight),
 

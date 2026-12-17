@@ -849,10 +849,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val curveRatio = ActivityCurve.ratio(pools, activityRecoveryWeight, activityFloor)
         val curveIsfRatio = ActivityCurve.isfRatio(pools, activityRecoveryWeight)
         val curveRecoveryPart = ActivityCurve.recoveryPart(pools, activityRecoveryWeight)
-        // The effort part: the muscle's uptake now, and its course if the activity stopped now, which the loop counts as
-        // insulin activity (EffortAccounting). The last minutes' steps still count in the 5-minute averages ahead.
+        // The effort part: the muscle's uptake now and its course ahead, which the loop counts as insulin activity
+        // (EffortAccounting). The last minutes' steps still count in the 5-minute averages ahead, and the effort is taken
+        // to carry on: for what is left of a workout marked by hand, which states its own end, else for the setting's
+        // minutes (ActivityCurve.effortForecast).
         val pending = ActivityCurve.pendingIntensities(lastMinute, minutes, workoutMinutes, workout?.intensity ?: 0.0)
-        val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight)
+        val carryOnSetting = preferences.get(IntKey.ActivityEffortCarryOn)
+        val workoutLeft = workout?.takeIf { it.isRunning(dateUtil.now()) }?.let { ((it.end - dateUtil.now()) / 60_000L).toInt() }
+        val carryOn = (workoutLeft ?: carryOnSetting).coerceIn(0, ActivityCurve.CARRY_ON_MAX_MINUTES)
+        val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight, carryOn)
         val effortUptake = effortForecast[0]
         val effortToCome = EffortAccounting.toCome(effortForecast)
         val backfillLog = if (activityHistoryBackfilled) "" else {
@@ -871,7 +876,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             ", workout at intensity ${round(workout.intensity, 1)} until ${dateUtil.timeString(workout.end)}" else ""
         // The share of the muscle's uptake the liver makes up for in a hard workout, while it lasts.
         val adrenalineLog = if (pools.adrenaline >= 0.005) ", liver makes up ${(pools.adrenaline * 100).roundToInt()}% of the uptake" else ""
-        val curveLog = " (effort ${round(effortUptake, 1)} mg/dL/h, ${round(effortToCome, 1)} mg/dL to come, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog$backfillLog)"
+        val curveLog = " (effort ${round(effortUptake, 1)} mg/dL/h, ${round(effortToCome, 1)} mg/dL to come over ${carryOn}+ min, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog$backfillLog)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)
@@ -1562,6 +1567,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityFloor, dialogMessage = R.string.activity_floor_summary, title = R.string.activity_floor_title))
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityFastWeight, dialogMessage = R.string.activity_fast_weight_summary, title = R.string.activity_fast_weight_title))
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityLateWeight, dialogMessage = R.string.activity_late_weight_summary, title = R.string.activity_late_weight_title))
+                addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ActivityEffortCarryOn, dialogMessage = R.string.activity_effort_carry_on_summary, title = R.string.activity_effort_carry_on_title))
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.InactivityScaleFactor, dialogMessage = R.string.inactivity_scale_factor_summary, title = R.string.inactivity_scale_factor_title))
                 addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ActivityMonitorOvernight, summary = R.string.ignore_inactivity_overnight_summary, title = R.string.ignore_inactivity_overnight_title))
                 addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ActivityMonitorIdleStart, summary = R.string.inactivity_idle_start_summary, title = R.string.inactivity_idle_start_title ))
