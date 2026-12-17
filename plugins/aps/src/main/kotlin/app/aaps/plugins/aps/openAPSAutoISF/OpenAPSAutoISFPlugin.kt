@@ -855,7 +855,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight)
         val effortUptake = effortForecast[0]
         val effortToCome = EffortAccounting.toCome(effortForecast)
-        if (!activityHistoryBackfilled) {
+        val backfillLog = if (activityHistoryBackfilled) "" else {
             activityHistoryBackfilled = true
             backfillActivityHistory(dateUtil.now(), settings)
         }
@@ -871,7 +871,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             ", workout at intensity ${round(workout.intensity, 1)} until ${dateUtil.timeString(workout.end)}" else ""
         // The share of the muscle's uptake the liver makes up for in a hard workout, while it lasts.
         val adrenalineLog = if (pools.adrenaline >= 0.005) ", liver makes up ${(pools.adrenaline * 100).roundToInt()}% of the uptake" else ""
-        val curveLog = " (effort ${round(effortUptake, 1)} mg/dL/h, ${round(effortToCome, 1)} mg/dL to come, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog)"
+        val curveLog = " (effort ${round(effortUptake, 1)} mg/dL/h, ${round(effortToCome, 1)} mg/dL to come, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog$backfillLog)"
 
         val phoneMoved = PhoneMovementDetector.phoneMoved()
         val lastAppStart = preferences.get(LongKey.AppStart)
@@ -896,7 +896,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val (otherwiseRatio, otherwiseLog) = when {
             // A phone lying still reads as inactivity: no inactivity detection then.
             !phoneMoved                                              ->
-                1.0 to "Activity monitor disabled inactivity detection: Phone seems not to be carried for the last 15m$curveLog"
+                1.0 to "Activity monitor disabled inactivity detection: Phone seems not to be carried for the last 15m"
             time_since_start < 60 && recentSteps60Minutes <= 200     ->
                 1.0 to "Activity monitor initialising for ${60 - time_since_start} more minutes: inactivity detection disabled"
             useSleepState && recentSteps60Minutes <= 200             -> 1.0 to "Activity monitor disabled inactivity detection: sleeping state"
@@ -928,7 +928,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 !monitorOn                               -> "Activity monitor disabled: tempTarget above 99$curveLog"
                 curveRatio < 1.0 || curveIsfRatio < 1.0 || effortUptake >= ActivityCurve.EFFORT_ACTIVE_MGDL_PER_HOUR ->
                     "Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog"
-                else                                     -> otherwiseLog
+                else                                     -> "$otherwiseLog$curveLog"
             }
         )
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
@@ -992,9 +992,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity. The basal
      * ratio itself is never worked out again: the loop really delivered against the rate it knew, which the insulin engine
      * counts the delivered basal against, so the graph's basal line stays at 1 over a time the loop did not run. Once per
-     * app start; what the loop recorded is never replaced.
+     * app start; what the loop recorded is never replaced. Returns what it did, for the loop's log.
      */
-    internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings) {
+    internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings): String {
         val fiveMinutes = 5 * 60 * 1000L
         val from = (now - ActivityCurveHistory.KEEP_MS) / fiveMinutes * fiveMinutes
         val isfRecorded = activityCurveHistory.entries(0, Long.MAX_VALUE)
@@ -1002,12 +1002,13 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val runsUntil = activityCurveRuns.firstTime() ?: now
         val effortUntil = activityEffortHistory.firstTime() ?: now
         val until = maxOf(isfUntil, runsUntil, effortUntil)
-        if (until - from < fiveMinutes) return
+        if (until - from < fiveMinutes) return ", two days already recorded"
         val warmUp = 24 * 60 * 60 * 1000L
         // Each record holds the count of the 5-minute block before the one it was taken in. The blocks are centred on the
         // 5-minute marks, in StepService and in the watch app alike: block k covers the minutes 5k - 2 to 5k + 2.
         val blocks = HashMap<Long, Int>()
-        for (stepsCount in persistenceLayer.getStepsCountFromTimeToTime(from - warmUp, until)) {
+        val counts = persistenceLayer.getStepsCountFromTimeToTime(from - warmUp, until)
+        for (stepsCount in counts) {
             val block = (stepsCount.timestamp / fiveMinutes.toDouble()).roundToLong() - 1
             blocks[block] = max(blocks[block] ?: 0, stepsCount.steps5min)
         }
@@ -1056,6 +1057,19 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             if (runs.isNotEmpty()) activityCurveRuns.addEarlier(runs)
             if (entries.isNotEmpty()) activityCurveHistory.addEarlier(entries)
             if (efforts.isNotEmpty()) activityEffortHistory.addEarlier(efforts)
+        }
+        val latest = counts.maxOfOrNull { it.timestamp }
+        aapsLogger.debug(
+            LTag.APS,
+            "Activity history worked out from ${dateUtil.dateAndTimeString(from)}: ${counts.size} step records in the database, " +
+                "${minutes.size} minutes with steps, latest ${latest?.let { dateUtil.dateAndTimeString(it) } ?: "none"}; " +
+                "${entries.size} ISF ratios, ${runs.size} runs, ${efforts.size} uptakes"
+        )
+        // the loop's log says it in one line: the step counts are the only thing a new install can work the two days out from
+        return when {
+            counts.isEmpty()  -> ", no step counts in the database for the two days"
+            minutes.isEmpty() -> ", ${counts.size} step records in the database, none with steps"
+            else              -> ", two days worked out from ${counts.size} step records"
         }
     }
 
