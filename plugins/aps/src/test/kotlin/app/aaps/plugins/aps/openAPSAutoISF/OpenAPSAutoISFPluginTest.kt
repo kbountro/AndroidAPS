@@ -2,6 +2,7 @@ package app.aaps.plugins.aps.openAPSAutoISF
 
 import app.aaps.core.data.aps.SMBDefaults
 import app.aaps.core.data.configuration.Constants
+import app.aaps.core.data.model.AIV
 import app.aaps.core.data.model.SC
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
@@ -490,6 +491,16 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         whenever(activityEffortHistory.firstTime()).thenReturn(null)
         // nothing recorded: multiplierAt gives 1 for every minute, as it does where no stretch was ever applied
         whenever(activityMultiplierHistory.multiplierAt(any())).thenReturn(1.0)
+        // AutoISF ran every 5 minutes over the two days, as its values in the database say
+        val ran = (0L until 48 * 12L).map { k ->
+            AIV(
+                timestamp = now - ActivityCurveHistory.KEEP_MS + k * fiveMinutes + 7_000L, acceIsf = 1.0, bgIsf = 1.0, ppIsf = 1.0,
+                driftIsf = 1.0, duraIsf = 1.0, finalIsf = 1.0, iobThEffective = 0.0
+            )
+        }
+        whenever(persistenceLayer.getAutoIsfValuesFromTimeToTime(any(), any())).thenReturn(ran)
+        val recalculations = ArrayList<Long>()
+        rxBus.toObservable(EventNewHistoryData::class.java).subscribe { recalculations.add(it.oldDataTimestamp) }
         openAPSAutoISFPlugin.backfillActivityHistory(now, ActivityCurve.Settings(1.0, 1.0, 0.5))
 
         // the ISF ratio of the two days is the curve's own, worked out from those step counts: the walk's recovery shows
@@ -504,6 +515,43 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         val efforts = argumentCaptor<List<ActivityEffortHistory.Entry>>()
         verify(activityEffortHistory).addEarlier(efforts.capture())
         assertThat(efforts.firstValue.first { it.time == (walkBlock + 6) * fiveMinutes }.uptake).isGreaterThan(10.0)
+        // the basal rate the loop knew, for the slots AutoISF ran in, so that the engine counts the basal it held back
+        val basal = argumentCaptor<List<Pair<Long, Double>>>()
+        verify(activityMultiplierHistory).addEarlier(basal.capture())
+        assertThat(basal.firstValue.map { it.first }).isEqualTo(ran.map { it.timestamp / fiveMinutes * fiveMinutes })
+        assertThat(basal.firstValue.first { it.first == (walkBlock + 6) * fiveMinutes }.second).isLessThan(1.0)
+        assertThat(basal.firstValue.first { it.first == (walkBlock - 20) * fiveMinutes }.second).isEqualTo(1.0)
+        // and the insulin on board and the deviations of those two days are worked out again from the first slot
+        assertThat(recalculations).containsExactly(now - ActivityCurveHistory.KEEP_MS)
+    }
+
+    @Test
+    fun noBasalRatioIsWorkedOutWhereTheLoopDidNotRun() {
+        val fiveMinutes = 300_000L
+        val now = 1_700_000_100_000L / fiveMinutes * fiveMinutes
+        stubProfileClearing24()
+        whenever(preferences.get(BooleanKey.ApsActivityDetection)).thenReturn(true)
+        val walkBlock = now / fiveMinutes - 40
+        whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenReturn(
+            (0L until 6L).map { k ->
+                SC(
+                    duration = fiveMinutes, timestamp = (walkBlock + k + 1) * fiveMinutes, steps5min = 550, steps10min = 0,
+                    steps15min = 0, steps30min = 0, steps60min = 0, steps180min = 0, device = "watch"
+                )
+            }
+        )
+        whenever(activityCurveHistory.entries(any(), any())).thenReturn(emptyList())
+        whenever(activityEffortHistory.firstTime()).thenReturn(null)
+        whenever(activityMultiplierHistory.multiplierAt(any())).thenReturn(1.0)
+        // the step counts are there but AutoISF never ran: the pump gave the profile's own rate
+        whenever(persistenceLayer.getAutoIsfValuesFromTimeToTime(any(), any())).thenReturn(emptyList())
+        val recalculations = ArrayList<Long>()
+        rxBus.toObservable(EventNewHistoryData::class.java).subscribe { recalculations.add(it.oldDataTimestamp) }
+        openAPSAutoISFPlugin.backfillActivityHistory(now, ActivityCurve.Settings(1.0, 1.0, 0.5))
+        verify(activityMultiplierHistory, never()).addEarlier(any())
+        // the ISF ratios and the uptake still come from the steps, and the uptake alone has the deviations worked out again
+        verify(activityCurveHistory).addEarlier(any())
+        assertThat(recalculations).containsExactly(now - ActivityCurveHistory.KEEP_MS)
     }
 
     @Test

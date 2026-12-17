@@ -989,10 +989,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * have set beside the curve is not known; and where it applied none, none at all if the monitor is switched off now or
      * a temp target that switches it off or sets the ratio was in force then, so that those stretches stay at 1. The
      * uptake counts wherever no basal ratio was in force: below 1 the versions before this one cut the basal rate for the
-     * effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity. The basal
-     * ratio itself is never worked out again: the loop really delivered against the rate it knew, which the insulin engine
-     * counts the delivered basal against, so the graph's basal line stays at 1 over a time the loop did not run. Once per
-     * app start; what the loop recorded is never replaced. Returns what it did, for the loop's log.
+     * effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity.
+     *
+     * The basal ratio is worked out again too (ActivityMultiplierHistory), for the 5-minute slots in which AutoISF really
+     * ran, which the AutoISF values in the database say (they survive the loss of the preferences the records live in).
+     * The insulin engine counts the basal delivered in a past minute against the profile rate times that multiplier, so
+     * without it the basal the loop held back for activity reads as insulin that went missing, and the loop gives it back
+     * after the exercise that saved it. Where the loop did not run, the pump gave the profile's own rate and the
+     * multiplier stays 1. The insulin on board and the deviations are then worked out again from the first slot filled.
+     * Once per app start; what the loop recorded is never replaced. Returns what it did, for the loop's log.
      */
     internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings): String {
         val fiveMinutes = 5 * 60 * 1000L
@@ -1020,12 +1025,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // a low temp target lowers the sensitivity), as activityMonitor and invoke tell them apart
         val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
         val lowTargetSetsRatio = preferences.get(BooleanKey.ApsAutoIsfLowTtLowersSens)
+        // the 5-minute slots AutoISF ran in: only there did the loop deliver against a rate of its own
+        val ranIn = persistenceLayer.getAutoIsfValuesFromTimeToTime(from - fiveMinutes, until).map { it.timestamp / fiveMinutes }.toHashSet()
         val overriding = persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
             it.target() > Constants.NORMAL_TARGET_MGDL || (lowTargetSetsRatio && it.target() < Constants.NORMAL_TARGET_MGDL)
         }
         val runs = ArrayList<ActivityCurveRuns.Run>()
         val entries = ArrayList<ActivityCurveHistory.Entry>()
         val efforts = ArrayList<ActivityEffortHistory.Entry>()
+        val multipliers = ArrayList<Pair<Long, Double>>()
         var lastMinute = (from - warmUp) / 60_000L - 1
         var pools = ActivityCurve.State()
         var recorded = 0 // the loop's ISF entry in force, once its record starts
@@ -1042,13 +1050,18 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 !monitorOn || overriding.any { time >= it.timestamp && time < it.end } -> null
                 else             -> 1.0
             }
+            val applied = ActivityCurve.applied(pools, otherwise, settings)
             val isfRatio = if (time < isfUntil)
-                ActivityCurve.applied(pools, otherwise, settings).second.also { entries.add(ActivityCurveHistory.Entry(time, it)) }
+                applied.second.also { entries.add(ActivityCurveHistory.Entry(time, it)) }
             else {
                 while (recorded + 1 < isfRecorded.size && isfRecorded[recorded + 1].time <= time) recorded++
                 isfRecorded[recorded].isfRatio
             }
-            if (time < runsUntil) runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
+            if (time < runsUntil) {
+                runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
+                // the basal rate the loop knew in that slot, for the insulin engine to count the delivered basal against
+                if (time / fiveMinutes in ranIn) multipliers.add(time to applied.first)
+            }
             if (time < effortUntil)
                 efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))
             time += fiveMinutes
@@ -1057,13 +1070,17 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             if (runs.isNotEmpty()) activityCurveRuns.addEarlier(runs)
             if (entries.isNotEmpty()) activityCurveHistory.addEarlier(entries)
             if (efforts.isNotEmpty()) activityEffortHistory.addEarlier(efforts)
+            if (multipliers.isNotEmpty()) activityMultiplierHistory.addEarlier(multipliers)
         }
+        // the basal ratios and the uptake move the insulin on board and the deviations of those two days
+        if (multipliers.any { it.second != 1.0 } || efforts.any { it.uptake > 0.0 }) rxBus.send(EventNewHistoryData(from, false))
         val latest = counts.maxOfOrNull { it.timestamp }
         aapsLogger.debug(
             LTag.APS,
             "Activity history worked out from ${dateUtil.dateAndTimeString(from)}: ${counts.size} step records in the database, " +
                 "${minutes.size} minutes with steps, latest ${latest?.let { dateUtil.dateAndTimeString(it) } ?: "none"}; " +
-                "${entries.size} ISF ratios, ${runs.size} runs, ${efforts.size} uptakes"
+                "${entries.size} ISF ratios, ${runs.size} runs, ${efforts.size} uptakes, " +
+                "${multipliers.count { it.second != 1.0 }} of ${multipliers.size} loop runs with a basal ratio"
         )
         // the loop's log says it in one line: the step counts are the only thing a new install can work the two days out from
         return when {
