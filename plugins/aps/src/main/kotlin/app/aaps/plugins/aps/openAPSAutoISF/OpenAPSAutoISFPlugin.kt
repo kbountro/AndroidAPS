@@ -242,7 +242,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             .observeOn(aapsSchedulers.io)
             .subscribe({
                            if (it.isChanged(DoubleKey.ActivityFastWeight.key) || it.isChanged(DoubleKey.ActivityLateWeight.key) ||
-                               it.isChanged(DoubleKey.ActivityFloor.key)) recomputeActivityHistory()
+                               it.isChanged(DoubleKey.ActivityFloor.key) || it.isChanged(DoubleKey.InsulinTrafficJamCgmLag.key)
+                           ) recomputeActivityHistory()
                        }, { aapsLogger.error(LTag.APS, "Activity curve settings", it) })
         var count = 0
         val apsResults = persistenceLayer.getApsResults(dateUtil.now() - T.days(1).msecs(), dateUtil.now())
@@ -846,7 +847,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // hour of runs; the two days already recorded keep the lag they were worked out with.
         val cgmLag = preferences.get(DoubleKey.InsulinTrafficJamCgmLag).coerceIn(0.0, 30.0)
         val (lastMinute, pools) =
-            ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, workoutMinutes, workout?.intensity ?: 0.0, cgmLag)
+            ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, cgmLag, workoutMinutes, workout?.intensity ?: 0.0)
         preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
         val settings = activitySettings()
         val activityEffortWeight = settings.fastWeight
@@ -863,9 +864,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val carryOnSetting = preferences.get(IntKey.ActivityEffortCarryOn)
         val workoutLeft = workout?.takeIf { it.isRunning(dateUtil.now()) }?.let { ((it.end - dateUtil.now()) / 60_000L).toInt() }
         val carryOn = (workoutLeft ?: carryOnSetting).coerceIn(0, ActivityCurve.CARRY_ON_MAX_MINUTES)
-        val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight, carryOn, cgmLag = cgmLag)
+        val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight, cgmLag, carryOn)
         val effortUptake = effortForecast[0]                                        // what the CGM shows, which the loop counts
-        val effortInBlood = ActivityCurve.effortUptake(pools, activityEffortWeight)  // what the muscle is taking up, which says whether the body is working
+        val effortInBlood = ActivityCurve.effortUptake(pools, activityEffortWeight)  // what the muscle is taking up, for the log
         val effortToCome = EffortAccounting.toCome(effortForecast)
         val backfillLog = if (activityHistoryBackfilled) "" else {
             activityHistoryBackfilled = true
@@ -938,7 +939,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             when {
                 !activityDetection                       -> "Activity monitor disabled in settings$curveLog"
                 !monitorOn                               -> "Activity monitor disabled: tempTarget above 99$curveLog"
-                curveRatio < 1.0 || curveIsfRatio < 1.0 || effortInBlood >= ActivityCurve.EFFORT_ACTIVE_MGDL_PER_HOUR ->
+                curveRatio < 1.0 || curveIsfRatio < 1.0 || ActivityCurve.moving(pools) ->
                     "Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog"
                 else                                     -> "$otherwiseLog$curveLog"
             }
@@ -968,13 +969,19 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * (ActivityMultiplierHistory), the ISF ratios of the Physical activity graph (ActivityCurveHistory) and the uptake the
      * deviations take off (ActivityEffortHistory), as the loop would have set them with these settings. The insulin on
      * board, the deviations, the graphs and all that is worked out from them are then calculated again from the first of
-     * these runs on. Called when a weight or the floor changes; what the loop decided then stays as it was.
+     * these runs on. Called when a weight, the floor or the CGM lag changes; what the loop decided then stays as it was.
+     *
+     * The CGM stage is worked out again too ([ActivityCurve.reseen]), from the recorded pools at the lag in force now, so
+     * that the uptake reads as the sensor would have shown it with this lag rather than the one of the day it was recorded.
      */
     internal fun recomputeActivityHistory() {
         val settings = activitySettings()
+        val cgmLag = preferences.get(DoubleKey.InsulinTrafficJamCgmLag).coerceIn(0.0, 30.0)
         val from = synchronized(activityHistoryLock) {
-            val runs = activityCurveRuns.runs()
-            if (runs.isEmpty()) return
+            val recorded = activityCurveRuns.runs()
+            if (recorded.isEmpty()) return
+            val reseen = ActivityCurve.reseen(recorded.map { it.time to it.pools }, cgmLag)
+            val runs = recorded.mapIndexed { i, run -> run.copy(pools = reseen[i]) }
             val ratios = runs.map { it.time to ActivityCurve.applied(it.pools, it.otherwise, settings) }
             activityMultiplierHistory.replace(ratios.map { (time, applied) -> time to applied.first })
             activityCurveHistory.replace(ratios.map { (time, applied) -> ActivityCurveHistory.Entry(time, applied.second) })
@@ -1045,7 +1052,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         var recorded = 0 // the loop's ISF entry in force, once its record starts
         var time = from
         while (time < until) {
-            val advanced = ActivityCurve.advance(lastMinute, pools, time / 60_000L + 1, minutes, cgmLag = cgmLag)
+            val advanced = ActivityCurve.advance(lastMinute, pools, time / 60_000L + 1, minutes, cgmLag)
             lastMinute = advanced.first
             pools = advanced.second
             val basalRatio = activityMultiplierHistory.multiplierAt(time)

@@ -71,7 +71,7 @@ class EffortAccountingTest {
         // the stop-now forecast of a brisk walk the sensor has caught up with: 31 mg/dL to come, most of it in the
         // first half hour
         val walked = ActivityCurve.State(fast = 1.0, carry = 1.0, seen = 2.0)
-        val forecast = ActivityCurve.effortForecast(walked, DoubleArray(4) { 1.0 }, 1.0)
+        val forecast = ActivityCurve.effortForecast(walked, DoubleArray(4) { 1.0 }, 1.0, cgmLag = 8.0)
         val withEffort = EffortAccounting.withEffort(iobArray(), forecast, sens = 50.0)
         val toCome = EffortAccounting.toCome(forecast)
         assertThat(withEffort[0].iob).isWithin(1e-9).of(toCome / 50.0)

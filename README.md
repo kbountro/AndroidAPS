@@ -844,10 +844,18 @@ the uptake goes through the same lag stage the insulin model puts on its own act
 arrive: at the default 8 minutes, 10 minutes into a brisk 30-minute walk the uptake in blood runs 2.0
 mg/dL per 5-minute step ahead of what the CGM shows, against 5.3 mg/dL a step at the walk's own peak, and
 9 minutes after the walk ends the same uptake runs 1.7 behind. A lag neither creates nor destroys
-glucose: over the walk and the hours after, the two come to the same total. The loop's log names both,
-"effort 58 of 64 mg/dL/h shown". Whether the monitor applies the curve at all is a different question --
-whether the body is working -- so that one reads the uptake in blood, and a walk is not mistaken for
-inactivity over its first minutes.
+glucose: over the walk and the hours after, the two come to the same total; the stage adds exactly its own
+8 minutes' worth of what it is showing, which is a property of any such lag and not a figure of this
+curve's. The loop's log names both, "effort 58 of 64 mg/dL/h shown".
+
+Whether the monitor applies the curve at all is a different question, and not one about glucose: it asks
+whether the body is moving, so it reads the pools themselves, which follow the step counter at once. No lag
+and no weight enter it -- the lag belongs on the glucose the sensor has to show, the weight on how much
+that glucose is worth. It decides nothing about how much is counted, only whether a moving body can be
+called inactive, which it could otherwise be for one loop run at the very start of a bout, before the
+recovery part has built enough to round below 1 (about 6 minutes into a brisk walk). With both weights at 0
+the curve asks for nothing, but a moving body is still not an inactive one, so the inactivity rule stays
+off while the pools are warm.
 
 The glucose is turned into insulin with the ISF the loop turns insulin back into glucose with
 (determine_basal's `sens`, which AutoISF has already adjusted), so the glucose comes out the same
@@ -873,7 +881,13 @@ The weights and the floor only turn the curve's pools into ratios; the pools fol
 workouts marked by hand) alone. So each loop run also keeps what the curve gave it (`ActivityCurveRuns`,
 in the preferences for two days, at most one run per 5 minutes, the last): the pools and the ratio the monitor set where the curve gave
 none (inactivity's, or 1), or that it set none at all (switched off, or a temp target set the ratio
-instead). The pools include the CGM stage, so the uptake is worked out again as the sensor showed it. When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
+instead). The CGM stage is worked out again too, from the recorded pools at the lag in force now, so a
+changed lag reworks the two days as the sensor would have shown them with it: the stage is stepped a minute
+at a time over the uptake in blood taken to move evenly from one run's pools to the next, which tracks what
+the loop's own stage saw to within half a mg/dL per hour on average (the curve's input is already a
+5-minute average, so little happens between two runs that the pools at their ends do not show). Only the
+first run of the record is seeded, as a sensor that has caught up. A change of the CGM lag therefore
+reworks the two days as a weight or the floor does. When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
 two days (`ActivityMultiplierHistory`, which the IOB counts the delivered basal against) and the ISF
 ratios (the graph's) are worked out again from those runs with the new values, as the loop would have
 set them, by the same rule the loop decides with. Then the insulin on board and all that is worked out
