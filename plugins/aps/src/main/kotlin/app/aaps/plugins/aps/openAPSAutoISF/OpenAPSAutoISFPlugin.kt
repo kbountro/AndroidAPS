@@ -991,13 +991,13 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * uptake counts wherever no basal ratio was in force: below 1 the versions before this one cut the basal rate for the
      * effort instead, which the insulin engine still counts against, and above 1 the monitor saw no activity.
      *
-     * The basal ratio is worked out again too (ActivityMultiplierHistory), for the 5-minute slots in which AutoISF really
-     * ran, which the AutoISF values in the database say (they survive the loss of the preferences the records live in).
-     * The insulin engine counts the basal delivered in a past minute against the profile rate times that multiplier, so
-     * without it the basal the loop held back for activity reads as insulin that went missing, and the loop gives it back
-     * after the exercise that saved it. Where the loop did not run, the pump gave the profile's own rate and the
-     * multiplier stays 1. The insulin on board and the deviations are then worked out again from the first slot filled.
-     * Once per app start; what the loop recorded is never replaced. Returns what it did, for the loop's log.
+     * The basal ratio is worked out again too (ActivityMultiplierHistory), for every slot the steps cover. The insulin
+     * engine counts the basal delivered in a past minute against the profile rate times that multiplier, so without it the
+     * basal the loop held back for activity reads as insulin that went missing, and the loop gives it back after the
+     * exercise that saved it. The curve states what the basal need was, whatever was delivering then: basal above that
+     * need was on board and acted, whether the loop knew it or not, so the reconstruction does not ask whether a loop ran.
+     * The insulin on board and the deviations are then worked out again from the first slot filled. Once per app start;
+     * what the loop recorded is never replaced. Returns what it did, for the loop's log.
      */
     internal fun backfillActivityHistory(now: Long, settings: ActivityCurve.Settings): String {
         val fiveMinutes = 5 * 60 * 1000L
@@ -1025,8 +1025,6 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // a low temp target lowers the sensitivity), as activityMonitor and invoke tell them apart
         val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
         val lowTargetSetsRatio = preferences.get(BooleanKey.ApsAutoIsfLowTtLowersSens)
-        // the 5-minute slots AutoISF ran in: only there did the loop deliver against a rate of its own
-        val ranIn = persistenceLayer.getAutoIsfValuesFromTimeToTime(from - fiveMinutes, until).map { it.timestamp / fiveMinutes }.toHashSet()
         val overriding = persistenceLayer.getTemporaryTargetDataFromTime(from - warmUp, true).blockingGet().filter {
             it.target() > Constants.NORMAL_TARGET_MGDL || (lowTargetSetsRatio && it.target() < Constants.NORMAL_TARGET_MGDL)
         }
@@ -1059,8 +1057,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             }
             if (time < runsUntil) {
                 runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
-                // the basal rate the loop knew in that slot, for the insulin engine to count the delivered basal against
-                if (time / fiveMinutes in ranIn) multipliers.add(time to applied.first)
+                // the basal rate the body needed in that slot, for the insulin engine to count the delivered basal against
+                multipliers.add(time to applied.first)
             }
             if (time < effortUntil)
                 efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))

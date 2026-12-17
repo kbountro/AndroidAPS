@@ -774,18 +774,19 @@ beside the curve (inactivity's where it applied that, and none at all where a te
 switched off left it none). Spread evenly, stop and go comes out lower there than in the loop's own
 minutes, and what the loop recorded is not replaced, unless a weight or the floor changes (below).
 
-The basal ratio of those two days is worked out again as well, for the 5-minute slots in which AutoISF
-really ran: its values in the database (`AutoIsfValues`) say when it did, and they outlive the
-preferences the records live in. This is not only for the graph. The insulin engine counts the basal
-delivered in a past minute against the profile rate times that multiplier (see
+The basal ratio of those two days is worked out again as well, for every slot the steps cover. This is
+not only for the graph. The insulin engine counts the basal delivered in a past minute against the profile
+rate times that multiplier (see
 [The activity monitor's multiplier on the profile basal](#the-activity-monitors-multiplier-on-the-profile-basal)),
 so without it the basal the loop held back for activity reads as insulin that went missing, and the loop
 gives it back in the hours after the exercise that saved it, which is the one direction that matters: an
-install right after a walk would have the loop making up insulin it deliberately withheld. Where AutoISF
-did not run, the pump gave the profile's own rate and the multiplier stays 1. The insulin on board and
-the deviations are worked out again from the first slot filled, a few seconds after the app starts. What
-is reconstructed is the current build's curve with the current settings, not whatever an older build
-applied then. The entries of the versions
+install right after a walk would have the loop making up insulin it deliberately withheld. The curve
+states what the basal need was, whatever was delivering at the time: basal given above that need was on
+board and acted, whether a loop knew it or not, so the reconstruction asks only what the steps say and
+not whether AutoISF was running. The insulin on board and the deviations are worked out again from the
+first slot filled, a few seconds after the app starts. What is reconstructed is the current build's curve
+with the current settings, not whatever an older build applied then, and a stretch over which a temp
+target set the ratio instead stays at 1, as it does while the loop runs. The entries of the versions
 that kept the two parts instead are dropped and worked out again this way. The graph runs from 0 to 0.2 above
 its highest value (at least 1), so that the lines, which rest at 1 without activity, stay clear of the
 top edge. Adding the graph keeps the graph menu's earlier choices: a new graph type now starts off
