@@ -69,16 +69,28 @@ import kotlin.math.round
  *
  *     uptake = fastWeight * UPTAKE_MGDL_PER_HOUR * (fast + carry) * (1 - adrenaline), mg/dL per hour.
  *
- * The loop counts it as insulin activity, now and in its predictions, rather than as a cut in the basal rate
- * (EffortAccounting): basal held back now acts an hour and more later, while the uptake comes and goes with the effort
- * itself. It makes no unit of insulin work better either: the insulin on board acts for hours, so dividing the ISF by it
- * would tell the loop that all that insulin works up to twice as well, and cutting iobTH by it would count the same
+ * That is the uptake in blood. The steps are counted as they are taken, but the glucose they take up reaches the sensor
+ * a CGM lag later, so a further stage carries the uptake through the same lag the insulin model's own activity goes
+ * through ([State.seen], [effortSeen], the setting DoubleKey.InsulinTrafficJamCgmLag). Without it the uptake would be
+ * taken off the deviations before the readings it explains arrive: at the default 8 minutes, 10 minutes into a brisk
+ * 30-minute walk the uptake in blood runs 2.0 mg/dL per 5-minute step ahead of what the CGM shows, against 5.3 mg/dL a
+ * step at the walk's own peak, and 9 minutes after it ends the same uptake runs 1.7 behind. A lag moves glucose, it
+ * neither creates nor destroys it: the two come to the same total over the walk and the hours after.
+ *
+ * The loop counts the uptake it shows as insulin activity, now and in its predictions, rather than as a cut in the basal
+ * rate (EffortAccounting): basal held back now acts an hour and more later, while the uptake comes and goes with the
+ * effort itself. It makes no unit of insulin work better either: the insulin on board acts for hours, so dividing the ISF
+ * by it would tell the loop that all that insulin works up to twice as well, and cutting iobTH by it would count the same
  * glucose a second time. Its forecast is the pools' own course if the activity stopped now ([effortForecast]): no
  * intensity from the next minute on, the minutes still in the 5-minute average fed in, the adrenaline share fading.
- * After a quarter of an hour or more of steady movement, that leaves 9.5 minutes' worth of the uptake of the moment to
- * come, (5 + 10) / 2 + 2: half of the uptake empties with the fast pool's 5 minutes and half with the carry-over pool's
- * 10, and the average still holds 2 minutes' worth of the last minutes' intensity. Both pools lose a fixed share a
- * minute, so how full they are does not change it.
+ * After a quarter of an hour or more of steady movement, the pools leave 9.5 minutes' worth of the uptake of the moment
+ * to come, (5 + 10) / 2 + 2: half of the uptake empties with the fast pool's 5 minutes and half with the carry-over
+ * pool's 10, and the average still holds 2 minutes' worth of the last minutes' intensity. Both pools lose a fixed share a
+ * minute, so how full they are does not change it. The CGM lag adds its own 8 minutes on top, since what the sensor has
+ * yet to show is glucose the muscle has already taken: 18 minutes' worth in all.
+ *
+ * Whether the monitor applies the curve at all asks whether the body is working, which is a fact about the body, so that
+ * gate reads the uptake in blood ([applied]); what is taken off the deviations and predicted is what the CGM shows.
  *
  * The recovery part, 1 / (1 + lateWeight * LATE_SENSITIVITY * late) ([recoveryPart]), is the raised insulin sensitivity
  * of the hours after. The basal ratio is the recovery part, not below the floor setting ([ratio]); the ISF ratio, which
@@ -140,6 +152,15 @@ internal object ActivityCurve {
     const val FORECAST_MINUTES = 360
 
     /**
+     * The CGM lag the uptake is shown through where the caller passes none: the Lyumjev Compartment Model's own default
+     * (DoubleKey.InsulinTrafficJamCgmLag), whose stage this one mirrors. The loop passes the setting itself.
+     */
+    const val CGM_LAG_DEFAULT_MINUTES = 8.0
+
+    /** How many minutes of a rest the CGM stage is taken a minute at a time ([rest]); past it the uptake is spent. */
+    const val SEEN_REST_MINUTES = 240L
+
+    /**
      * The longest the effort is taken to carry on, minutes, whatever the setting or a marked workout's own end says: beyond
      * it the insulin the uptake stands for would dwarf what a loop run can act on.
      */
@@ -174,8 +195,25 @@ internal object ActivityCurve {
      */
     const val ISF_RATIO_FLOOR = 0.5
 
-    /** The pools, and [adrenaline]: the share of the uptake (fast + carry) the liver makes up for, 0 to 1. */
-    data class State(val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0, val adrenaline: Double = 0.0)
+    /**
+     * The pools; [adrenaline], the share of the uptake (fast + carry) the liver makes up for, 0 to 1; and [seen], that
+     * uptake as the CGM shows it, in the same units as fast + carry. Steps are counted as they are taken, while the fall
+     * in glucose they cause reaches the sensor a CGM lag later, so the loop compares a BGI that holds the uptake against
+     * readings that do not hold it yet. [seen] is one more first-order stage on the uptake, as the insulin chain's own
+     * CGM stage is on insulin activity (TrafficJamChain in plugins/insulin), so that both sides of a deviation are what
+     * the sensor can show.
+     */
+    data class State(
+        val fast: Double = 0.0, val carry: Double = 0.0, val late: Double = 0.0, val adrenaline: Double = 0.0,
+        val seen: Double = 0.0
+    )
+
+    /** The uptake of [state] as it stands in blood, in pool units: what the CGM has yet to show ([State.seen]). */
+    private fun inBlood(state: State) = (state.fast + state.carry) * (1.0 - state.adrenaline)
+
+    /** [seen] after a minute in which the uptake ended at [raw], with a CGM lag of [cgmLag] minutes. */
+    private fun seenMinute(seen: Double, raw: Double, cgmLag: Double): Double =
+        if (cgmLag > 0.0) raw + (seen - raw) * exp(-1.0 / cgmLag) else raw
 
     /**
      * Intensity of a minute: metabolic rate above rest in units of the vigorous threshold, (METs - 1) / 5, from its
@@ -203,21 +241,35 @@ internal object ActivityCurve {
      * 1e-9), with the adrenaline share moving toward [adrenalineTarget] ([adrenalineShare] in a workout marked by hand,
      * else 0).
      */
-    fun step(state: State, u: Double, adrenalineTarget: Double = 0.0): State {
+    fun step(state: State, u: Double, adrenalineTarget: Double = 0.0, cgmLag: Double = CGM_LAG_DEFAULT_MINUTES): State {
         val fast = u + (state.fast - u) * exp(-1.0 / FAST_MINUTES)
         val carry = u + (state.carry - u) * exp(-1.0 / CARRY_MINUTES)
         val adrenaline = adrenalineTarget + (state.adrenaline - adrenalineTarget) * exp(-1.0 / ADRENALINE_MINUTES)
-        return State(fast, carry, lateMinute(state.late, u), adrenaline)
+        val moved = State(fast, carry, lateMinute(state.late, u), adrenaline)
+        return moved.copy(seen = seenMinute(state.seen, inBlood(moved), cgmLag))
     }
 
-    /** The pools after [minutes] minutes that count nothing. */
-    fun rest(state: State, minutes: Long): State {
+    /**
+     * The pools after [minutes] minutes that count nothing. The CGM stage is taken a minute at a time, as [step] takes it,
+     * since its input is the falling uptake rather than a constant; past [SEEN_REST_MINUTES] the uptake is spent and only
+     * the stage's own decay is left.
+     */
+    fun rest(state: State, minutes: Long, cgmLag: Double = CGM_LAG_DEFAULT_MINUTES): State {
         if (minutes <= 0) return state
         val m = minutes.toDouble()
-        return State(
+        val rested = State(
             state.fast * exp(-m / FAST_MINUTES), state.carry * exp(-m / CARRY_MINUTES), lateRest(state.late, m),
             state.adrenaline * exp(-m / ADRENALINE_MINUTES)
         )
+        var seen = state.seen
+        val stepped = minOf(minutes, SEEN_REST_MINUTES)
+        for (k in 1..stepped) {
+            val raw = (state.fast * exp(-k / FAST_MINUTES) + state.carry * exp(-k / CARRY_MINUTES)) *
+                (1.0 - state.adrenaline * exp(-k / ADRENALINE_MINUTES))
+            seen = seenMinute(seen, raw, cgmLag)
+        }
+        if (minutes > stepped && cgmLag > 0.0) seen *= exp(-(m - stepped) / cgmLag)
+        return rested.copy(seen = if (minutes > stepped && cgmLag <= 0.0) inBlood(rested) else seen)
     }
 
     /**
@@ -280,7 +332,7 @@ internal object ActivityCurve {
      */
     fun advance(
         lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>,
-        workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
+        workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0, cgmLag: Double = CGM_LAG_DEFAULT_MINUTES
     ): Pair<Long, State> {
         val target = currentMinute - 1
         if (target <= lastMinute) return lastMinute to state
@@ -305,10 +357,11 @@ internal object ActivityCurve {
             var sum = 0.0
             for (k in 0 until SMOOTHING_MINUTES) sum += own[minute - k] ?: 0.0
             val adrenalineTarget = if (minute in workout) workoutAdrenaline else 0.0
-            pools = step(rest(pools, minute - at - 1), sum / SMOOTHING_MINUTES, adrenalineTarget) // the minutes in between count nothing
+            // the minutes in between count nothing
+            pools = step(rest(pools, minute - at - 1, cgmLag), sum / SMOOTHING_MINUTES, adrenalineTarget, cgmLag)
             at = minute
         }
-        return target to rest(pools, target - at)
+        return target to rest(pools, target - at, cgmLag)
     }
 
     /**
@@ -316,8 +369,14 @@ internal object ActivityCurve {
      * [UPTAKE_MGDL_PER_HOUR] * (fast + carry) * (1 - adrenaline), less the share of it the liver makes up for in a hard
      * workout. The loop counts it as insulin activity (EffortAccounting); see the class description.
      */
-    fun effortUptake(state: State, fastWeight: Double): Double =
-        max(0.0, fastWeight * UPTAKE_MGDL_PER_HOUR * (state.fast + state.carry) * (1.0 - state.adrenaline))
+    fun effortUptake(state: State, fastWeight: Double): Double = max(0.0, fastWeight * UPTAKE_MGDL_PER_HOUR * inBlood(state))
+
+    /**
+     * The uptake as the CGM shows it, mg/dL per hour ([State.seen]): what a BGI compared against readings may hold. It is
+     * [effortUptake] a CGM lag later, so it lags the steps at the start of a bout and runs on after they stop, and over a
+     * whole bout the two carry the same glucose.
+     */
+    fun effortSeen(state: State, fastWeight: Double): Double = max(0.0, fastWeight * UPTAKE_MGDL_PER_HOUR * state.seen)
 
     /**
      * The intensities of the [SMOOTHING_MINUTES] - 1 minutes through [lastMinute], oldest first, which still count in
@@ -339,8 +398,10 @@ internal object ActivityCurve {
     }
 
     /**
-     * The effort part's uptake ([effortUptake]), mg/dL per hour, now (index 0, from [state]) and each minute after, up to
-     * [minutes] minutes ahead: the effort carries on at the last minute's intensity for [carryOn] minutes and then stops,
+     * The effort part's uptake as the CGM shows it ([effortSeen]), mg/dL per hour, now (index 0, from [state]) and each
+     * minute after, up to [minutes] minutes ahead, which is what the loop's BGI and insulin on board can hold: the uptake
+     * in blood runs [cgmLag] minutes ahead of it. The effort carries on at the last minute's intensity for [carryOn]
+     * minutes and then stops,
      * while [pending], the intensities of the last minutes ([pendingIntensities]), still counts in the 5-minute averages,
      * and the adrenaline share fades. The fast and carry-over pools move as [step] moves them; the late pool takes no part
      * in the uptake.
@@ -356,7 +417,8 @@ internal object ActivityCurve {
      * average, so the caller passes what is left of it.
      */
     fun effortForecast(
-        state: State, pending: DoubleArray, fastWeight: Double, carryOn: Int = 0, minutes: Int = FORECAST_MINUTES
+        state: State, pending: DoubleArray, fastWeight: Double, carryOn: Int = 0, minutes: Int = FORECAST_MINUTES,
+        cgmLag: Double = CGM_LAG_DEFAULT_MINUTES
     ): DoubleArray {
         val out = DoubleArray(minutes + 1)
         val keepFast = exp(-1.0 / FAST_MINUTES)
@@ -365,7 +427,8 @@ internal object ActivityCurve {
         var fast = state.fast
         var carry = state.carry
         var adrenaline = state.adrenaline
-        out[0] = effortUptake(state, fastWeight)
+        var seen = state.seen
+        out[0] = effortSeen(state, fastWeight)
         // the effort carrying on: the last minute's intensity for carryOn minutes past the pending ones
         val ahead = if (carryOn > 0 && pending.isNotEmpty()) DoubleArray(carryOn) { pending.last() } else DoubleArray(0)
         for (k in 1..minutes) {
@@ -380,7 +443,8 @@ internal object ActivityCurve {
             fast = u + (fast - u) * keepFast
             carry = u + (carry - u) * keepCarry
             adrenaline *= keepAdrenaline
-            out[k] = effortUptake(State(fast, carry, 0.0, adrenaline), fastWeight)
+            seen = seenMinute(seen, (fast + carry) * (1.0 - adrenaline), cgmLag)
+            out[k] = max(0.0, fastWeight * UPTAKE_MGDL_PER_HOUR * seen)
         }
         return out
     }
@@ -399,7 +463,9 @@ internal object ActivityCurve {
 
     /**
      * The basal and ISF ratios the activity monitor sets from [state]: the curve's, [ratio] and [isfRatio], while either
-     * is below 1 or the effort is under way (an uptake of [EFFORT_ACTIVE_MGDL_PER_HOUR] or more), and otherwise
+     * is below 1 or the effort is under way (an uptake of [EFFORT_ACTIVE_MGDL_PER_HOUR] or more in blood, [effortUptake]:
+     * whether the body is working is a fact about the body, and waiting for the CGM to show it would raise the basal for
+     * inactivity over the first minutes of a walk), and otherwise
      * [otherwise] for both, the ratio it sets without the curve (inactivity's, or 1). 1 and 1 when [otherwise] is null:
      * the monitor sets none (switched off, or a temp target sets the ratio instead). The loop decides with it on every
      * run, and the recorded runs are worked out again with it when a weight or the floor changes (ActivityCurveRuns), so
@@ -414,11 +480,11 @@ internal object ActivityCurve {
     }
 
     /**
-     * The uptake the loop counts from [state] ([effortUptake]): none where the monitor sets nothing ([otherwise] null:
+     * The uptake the loop counts from [state] ([effortSeen], what the CGM shows): none where the monitor sets nothing ([otherwise] null:
      * switched off, or a temp target sets the ratio instead), as [applied] sets no ratio there.
      */
     fun appliedEffort(state: State, otherwise: Double?, settings: Settings): Double =
-        if (otherwise == null) 0.0 else effortUptake(state, settings.fastWeight)
+        if (otherwise == null) 0.0 else effortSeen(state, settings.fastWeight)
 
     /** The curve's settings: the effort (fast) weight, 0 to 2, the recovery (late) weight, 0 to 5, and the floor, 0.2 to 1. */
     data class Settings(val fastWeight: Double, val lateWeight: Double, val floor: Double) {
@@ -431,7 +497,8 @@ internal object ActivityCurve {
     private fun limited(value: Double, floor: Double): Double = max(floor, round(min(1.0, value) * 100.0) / 100.0)
 
     /** The pools and the minute they were last updated through, as kept in the preferences. */
-    fun encode(lastMinute: Long, state: State): String = "$lastMinute,${state.fast},${state.carry},${state.late},${state.adrenaline}"
+    fun encode(lastMinute: Long, state: State): String =
+        "$lastMinute,${state.fast},${state.carry},${state.late},${state.adrenaline},${state.seen}"
 
     /**
      * [encode]'s string back, or null if it is empty or malformed. A string from before the adrenaline share, without
@@ -439,12 +506,14 @@ internal object ActivityCurve {
      */
     fun decode(stored: String): Pair<Long, State>? {
         val f = stored.split(',')
-        if (f.size != 4 && f.size != 5) return null
+        if (f.size !in 4..6) return null
         val minute = f[0].toLongOrNull() ?: return null
         val values = f.drop(1).map { it.toDoubleOrNull() ?: return null }
         if (values.any { !(it >= 0.0) || it.isInfinite() }) return null
         val adrenaline = values.getOrElse(3) { 0.0 }
         if (adrenaline > 1.0) return null
-        return minute to State(values[0], values[1], values[2], adrenaline)
+        val pools = State(values[0], values[1], values[2], adrenaline)
+        // a state stored before the CGM stage, without it, reads as a sensor that has caught up with the uptake
+        return minute to pools.copy(seen = values.getOrElse(4) { inBlood(pools) })
     }
 }

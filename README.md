@@ -394,7 +394,8 @@ dose's total effect is unchanged. A lone 1U bolus's activity peaks at 34 minutes
 minutes, 45 at 8 and 50 at 12 (Python replica). Insulin still enters the depot at its real time, so
 crowding, treatment times and the SMB interval are untouched. The lag is the sensor's, not the
 insulin's, so the speed setting doesn't scale it. The default of 8 minutes is a typical sensor delay
-plus smoothing; 0 removes the stage.
+plus smoothing; 0 removes the stage. The same setting delays the activity curve's muscle uptake, for the
+same reason: it too is compared against the CGM (see "The effort counted as insulin activity").
 
 `TrafficJamChain` advances the whole chain in closed form, one step for all four stages, for any
 rates. Every term is a divided difference of exp(-x) at the scaled rates: two rates closer than 0.01
@@ -808,11 +809,13 @@ again from the pools as they are, so a walk that goes on is counted as it goes o
 
 How long it carries on is a setting, 20 minutes by default, and a workout marked by hand uses its own
 remaining time instead, which beats any average. At 0 the forecast is the pools' own course if the
-activity stopped this minute, which leaves 9.5 minutes' worth of the uptake of the moment to come: that is
-the accounting, what the pools already hold, but it is not what the loop should predict. oref projects an
-unexplained fall for 30 minutes into eventual BG and fades it over an hour in the prediction lines, 27.5
-minutes' worth, so taking the effort out of the deviations and forecasting it at 9.5 minutes left the loop
-acting on a third of the fall a walk produces.
+activity stopped this minute, which leaves 18 minutes' worth of the uptake of the moment to come: that is
+the accounting, what the pools and the sensor already hold, but it is not what the loop should predict.
+oref projects an unexplained fall for 30 minutes into eventual BG and fades it over an hour in the
+prediction lines, 27.5 minutes' worth, so taking the effort out of the deviations and forecasting it at 18
+minutes would leave the loop acting on about two thirds of the fall a walk produces. With the 20-minute
+default it acts on 40 minutes' worth, which is the honest expectation for a bout that is still running:
+oref's figure is a generic hedge against any unexplained fall, not a measurement of this one.
 
 The default is measured rather than borrowed. In 17,265 fully observed movement bouts of 41 people in
 BrisT1D and HUPA-UCM, from 5-minute step counts, bout durations are heavily skewed (median 10 minutes,
@@ -824,14 +827,27 @@ constant is the measured answer, and 20 minutes is it; slow stepping lengthens a
 minute elapsed) and its uptake is small in any case. A proportional rule, expecting as long again as you
 have already had, fits the same data four times worse than the constant.
 
-After a quarter of an hour or more of steady movement the forecast leaves 9.5 minutes' worth of the
-uptake of the moment still to come, (5 + 10) / 2 + 2: half of the uptake empties with the effort pool's 5
-minutes and half with the carry-over pool's 10, and the 5-minute average still holds 2 minutes' worth of
-the last minutes' intensity. Both pools lose a fixed share a minute, so how full they are changes
-neither that figure nor the shape; a shorter bout leaves more of its work still in the average, so its
-uptake can still be rising when the steps stop (a single minute's peaks 4 minutes later). A 30-minute
-brisk walk leaves about 10 mg/dL to come, a hard 90-minute workout about 17 mg/dL, almost all of it
-after the adrenaline has faded.
+After a quarter of an hour or more of steady movement the pools leave 9.5 minutes' worth of the uptake of
+the moment still to come, (5 + 10) / 2 + 2: half of the uptake empties with the effort pool's 5 minutes
+and half with the carry-over pool's 10, and the 5-minute average still holds 2 minutes' worth of the last
+minutes' intensity. Both pools lose a fixed share a minute, so how full they are changes neither that
+figure nor the shape. The CGM lag adds its own 8 minutes on top, since what the sensor has yet to show is
+glucose the muscle has already taken up: 18 minutes' worth in all. A shorter bout leaves more of its work
+still in the average, so its uptake can still be rising when the steps stop (a single minute's peaks 8
+minutes later: 4 as the average empties and the lag after that). Stopping this minute, a 30-minute brisk
+walk leaves about 17 mg/dL to come and a hard 90-minute workout about 17 mg/dL, almost all of the latter
+after the adrenaline has faded; with the 20-minute carry-on the walk comes to about 39 mg/dL.
+
+Steps are counted as they are taken, but the glucose they take up reaches the sensor a CGM lag later, so
+the uptake goes through the same lag stage the insulin model puts on its own activity, at the same setting
+(see "CGM lag"). Without it the uptake would come off the deviations before the readings it explains
+arrive: at the default 8 minutes, 10 minutes into a brisk 30-minute walk the uptake in blood runs 2.0
+mg/dL per 5-minute step ahead of what the CGM shows, against 5.3 mg/dL a step at the walk's own peak, and
+9 minutes after the walk ends the same uptake runs 1.7 behind. A lag neither creates nor destroys
+glucose: over the walk and the hours after, the two come to the same total. The loop's log names both,
+"effort 58 of 64 mg/dL/h shown". Whether the monitor applies the curve at all is a different question --
+whether the body is working -- so that one reads the uptake in blood, and a walk is not mistaken for
+inactivity over its first minutes.
 
 The glucose is turned into insulin with the ISF the loop turns insulin back into glucose with
 (determine_basal's `sens`, which AutoISF has already adjusted), so the glucose comes out the same
@@ -855,10 +871,9 @@ engine still counts the delivered basal against.
 
 The weights and the floor only turn the curve's pools into ratios; the pools follow the steps (and the
 workouts marked by hand) alone. So each loop run also keeps what the curve gave it (`ActivityCurveRuns`,
-in the preferences for two days, at most one run per 5 minutes, the last): the pools, what the basal
-rate cleared then (basal x ISF, for the effort part), and the ratio the monitor set where the curve gave
+in the preferences for two days, at most one run per 5 minutes, the last): the pools and the ratio the monitor set where the curve gave
 none (inactivity's, or 1), or that it set none at all (switched off, or a temp target set the ratio
-instead). When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
+instead). The pools include the CGM stage, so the uptake is worked out again as the sensor showed it. When the effort weight, the recovery weight or the floor changes, the basal ratios of the last
 two days (`ActivityMultiplierHistory`, which the IOB counts the delivered basal against) and the ISF
 ratios (the graph's) are worked out again from those runs with the new values, as the loop would have
 set them, by the same rule the loop decides with. Then the insulin on board and all that is worked out

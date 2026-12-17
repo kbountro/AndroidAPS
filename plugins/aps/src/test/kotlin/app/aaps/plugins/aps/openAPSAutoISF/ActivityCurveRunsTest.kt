@@ -21,7 +21,7 @@ class ActivityCurveRunsTest : TestBase() {
     private var stored = ""
     private val t0 = 1_700_000_100_000L / 300_000L * 300_000L // at the start of a 5-minute slot
     private val min = 60_000L
-    private val walked = State(fast = 0.5, carry = 0.75, late = 0.15, adrenaline = 0.0)
+    private val walked = State(fast = 0.5, carry = 0.75, late = 0.15, adrenaline = 0.0, seen = 1.1)
 
     @BeforeEach
     fun setup() {
@@ -52,7 +52,7 @@ class ActivityCurveRunsTest : TestBase() {
         )
         assertThat(runs().runs()).isEqualTo(expected)
         assertThat(runs().firstTime()).isEqualTo(t0 + min)
-        assertThat(stored.split(';')[0]).isEqualTo("${t0 + min},0.5,0.75,0.15,0,1")
+        assertThat(stored.split(';')[0]).isEqualTo("${t0 + min},0.5,0.75,0.15,0,1.1,1")
     }
 
     @Test
@@ -63,20 +63,29 @@ class ActivityCurveRunsTest : TestBase() {
         r.record(Run(t0 + 10 * min, walked.copy(late = Double.NaN), 1.0))
         r.record(Run(t0 + 10 * min, walked.copy(fast = -0.1), 1.0))
         r.record(Run(t0 + 10 * min, walked.copy(adrenaline = 1.5), 1.0))
+        r.record(Run(t0 + 10 * min, walked.copy(seen = ActivityCurveRuns.SEEN_MAX + 0.1), 1.0))   // more than the pools can hold
         r.record(Run(t0 + 10 * min, walked, 0.0))
         r.record(Run(t0 + 10 * min, walked, Double.NaN))
         assertThat(r.runs()).containsExactly(Run(t0 + 5 * min, walked, 1.0))
         // and so a stored list that is not in order or not well formed
-        stored = "x;1,2;${t0},0.1,0.2,0.3,0,1;${t0 - min},0.1,0.2,0.3,0,1;${t0 + min},0.1,y,0.3,0,1;" +
-            "${t0 + 2 * min},0.1,0.2,0.3,0,z;${t0 + 3 * min},0.1,0.2,0.3,2,1;${t0 + 5 * min},0,0,0,0,"
-        assertThat(runs().runs()).containsExactly(Run(t0, State(0.1, 0.2, 0.3, 0.0), 1.0), Run(t0 + 5 * min, State(), null)).inOrder()
+        stored = "x;1,2;${t0},0.1,0.2,0.3,0,0.25,1;${t0 - min},0.1,0.2,0.3,0,0.25,1;${t0 + min},0.1,y,0.3,0,0.25,1;" +
+            "${t0 + 2 * min},0.1,0.2,0.3,0,0.25,z;${t0 + 3 * min},0.1,0.2,0.3,2,0.25,1;" +
+            "${t0 + 4 * min},0.1,0.2,0.3,0,24,1;${t0 + 5 * min},0,0,0,0,0,"
+        assertThat(runs().runs())
+            .containsExactly(Run(t0, State(0.1, 0.2, 0.3, 0.0, 0.25), 1.0), Run(t0 + 5 * min, State(), null)).inOrder()
     }
 
     @Test
-    fun runsStoredBeforeTheEffortWasCountedAsInsulinStillRead() {
-        // the version before kept what the basal rate cleared (mg/dL per hour) before the ratio: it is left out
+    fun runsStoredBeforeTheCgmStageStillRead() {
+        // six fields, no CGM stage: it reads as a sensor that has caught up with the uptake the pools hold
+        stored = "${t0},0.5,0.75,0.15,0,1;${t0 + 5 * min},0.1,0.2,0.3,0.5,"
+        assertThat(runs().runs()).containsExactly(
+            Run(t0, walked.copy(seen = 1.25), 1.0), Run(t0 + 5 * min, State(0.1, 0.2, 0.3, 0.5, (0.1 + 0.2) * 0.5), null)
+        ).inOrder()
+        // the version before that kept what the basal rate cleared (mg/dL per hour) where the stage now stands: far above
+        // anything a pool can hold, so those runs are thrown out and the step counts fill their time instead
         stored = "${t0},0.5,0.75,0.15,0,24,1;${t0 + 5 * min},0.1,0.2,0.3,0,28.613,"
-        assertThat(runs().runs()).containsExactly(Run(t0, walked, 1.0), Run(t0 + 5 * min, State(0.1, 0.2, 0.3, 0.0), null)).inOrder()
+        assertThat(runs().runs()).isEmpty()
     }
 
     @Test

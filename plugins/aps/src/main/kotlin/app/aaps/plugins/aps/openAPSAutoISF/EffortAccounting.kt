@@ -4,9 +4,10 @@ import app.aaps.core.interfaces.aps.IobTotal
 import kotlin.math.roundToLong
 
 /**
- * The activity curve's effort part as the loop counts it: the working muscle's insulin-free glucose uptake
- * (ActivityCurve.effortUptake), taken as insulin activity, so that the glucose it takes up is explained where it happens
- * rather than left in the deviations, and so that what is still to come is in the predictions and the insulin on board.
+ * The activity curve's effort part as the loop counts it: the working muscle's insulin-free glucose uptake as the CGM
+ * shows it (ActivityCurve.effortSeen, the uptake in blood a CGM lag later), taken as insulin activity, so that the glucose
+ * it takes up is explained where it happens rather than left in the deviations, and so that what is still to come is in
+ * the predictions and the insulin on board.
  *
  * A cut basal rate would not do: insulin withheld now acts an hour and more later, while the uptake comes and goes with
  * the effort itself. The forecast is the curve's own course if the activity stopped now (ActivityCurve.effortForecast):

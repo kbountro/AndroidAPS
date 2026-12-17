@@ -68,15 +68,17 @@ class EffortAccountingTest {
 
     @Test
     fun aFadingForecastRunsOutWithinTheArray() {
-        // the stop-now forecast of a brisk walk: 17 mg/dL to come, nearly all of it in the first half hour
-        val walked = ActivityCurve.State(fast = 1.0, carry = 1.0)
+        // the stop-now forecast of a brisk walk the sensor has caught up with: 31 mg/dL to come, most of it in the
+        // first half hour
+        val walked = ActivityCurve.State(fast = 1.0, carry = 1.0, seen = 2.0)
         val forecast = ActivityCurve.effortForecast(walked, DoubleArray(4) { 1.0 }, 1.0)
         val withEffort = EffortAccounting.withEffort(iobArray(), forecast, sens = 50.0)
         val toCome = EffortAccounting.toCome(forecast)
         assertThat(withEffort[0].iob).isWithin(1e-9).of(toCome / 50.0)
-        // half an hour ahead almost nothing is left, and the activity is gone too
-        assertThat(withEffort[6].iob * 50.0).isLessThan(0.6)
-        assertThat(withEffort[6].activity * 50.0 * 5.0).isLessThan(0.3)
+        assertThat(toCome).isWithin(0.01).of(31.21)
+        // half an hour ahead little is left, and the activity is nearly gone too
+        assertThat(withEffort[6].iob * 50.0).isLessThan(2.5)
+        assertThat(withEffort[6].activity * 50.0 * 5.0).isLessThan(1.0)
         for (i in withEffort.indices) assertThat(withEffort[i].activity).isAtLeast(0.0)
     }
 

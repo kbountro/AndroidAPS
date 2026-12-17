@@ -605,7 +605,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         assertThat(effort.lastValue.map { it.time }).isEqualTo(runs.map { it.time })
         assertThat(basal.lastValue[5].second).isEqualTo(0.97)                       // the walk's end: the recovery part
         assertThat(isf.lastValue[5].isfRatio).isEqualTo(0.97)                       // which the ISF takes too
-        assertThat(effort.lastValue[5].uptake).isGreaterThan(60.0)                  // and the uptake counted as insulin
+        assertThat(effort.lastValue[5].uptake).isWithin(0.01).of(57.81)             // and the uptake the CGM shows, counted as insulin
         assertThat(basal.lastValue[28].second).isEqualTo(1.0)                       // the temp target's run: none
         assertThat(isf.lastValue[28].isfRatio).isEqualTo(1.0)
         assertThat(effort.lastValue[28].uptake).isEqualTo(0.0)
@@ -618,7 +618,7 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         openAPSAutoISFPlugin.recomputeActivityHistory()
         verify(activityEffortHistory, times(2)).replace(effort.capture())
         verify(activityCurveHistory, times(2)).replace(isf.capture())
-        assertThat(effort.lastValue[5].uptake).isGreaterThan(120.0)
+        assertThat(effort.lastValue[5].uptake).isWithin(0.01).of(115.62)
         assertThat(isf.lastValue.map { it.isfRatio }).isEqualTo(atWeightOne.map { it.isfRatio })
 
         // a higher recovery weight: every ISF ratio after the walk lower, the temp target's run still without one

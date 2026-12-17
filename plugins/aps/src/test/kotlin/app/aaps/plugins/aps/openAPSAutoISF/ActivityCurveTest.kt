@@ -13,13 +13,20 @@ class ActivityCurveTest {
      * Runs the curve a minute at a time over [steps] (steps in minute 1, 2, ...), as a loop running every minute would,
      * with a workout marked by hand over the minutes [workout] at [workoutIntensity].
      */
-    private fun run(steps: List<Int>, start: State = State(), workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0): List<State> {
+    private fun run(
+        steps: List<Int>, start: State = State(), workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0,
+        cgmLag: Double = ActivityCurve.CGM_LAG_DEFAULT_MINUTES
+    ): List<State> {
         val minutes = steps.mapIndexed { i, n -> (i + 1).toLong() to n }.filter { it.second > 0 }
         val out = mutableListOf<State>()
         var last = 0L
         var state = start
         for (m in 1L..steps.size) {
-            val (l, s) = ActivityCurve.advance(last, state, m + 1, minutes.filter { it.first > ActivityCurve.neededAfter(last) && it.first <= m }, workout, workoutIntensity)
+            val (l, s) =
+                ActivityCurve.advance(
+                    last, state, m + 1, minutes.filter { it.first > ActivityCurve.neededAfter(last) && it.first <= m }, workout,
+                    workoutIntensity, cgmLag
+                )
             last = l
             state = s
             out.add(s)
@@ -29,6 +36,7 @@ class ActivityCurveTest {
 
     private fun ratio(state: State) = ActivityCurve.ratio(state, 1.0, 0.5)
     private fun uptake(state: State) = ActivityCurve.effortUptake(state, 1.0)
+    private fun seen(state: State) = ActivityCurve.effortSeen(state, 1.0)
     private fun minutes(steps: Int, n: Int) = List(n) { steps }
 
     @Test
@@ -329,7 +337,9 @@ class ActivityCurveTest {
         // a monitor that sets none, switched off or overridden by a temp target: 1 and 1, and no uptake counted
         assertThat(ActivityCurve.applied(walked, null, settings)).isEqualTo(1.0 to 1.0)
         assertThat(ActivityCurve.appliedEffort(walked, null, settings)).isEqualTo(0.0)
-        assertThat(ActivityCurve.appliedEffort(walked, 1.0, settings)).isWithin(1e-12).of(uptake(walked))
+        // the gate asks whether the body is working, so it reads the uptake in blood; what is counted is what the CGM shows
+        assertThat(ActivityCurve.appliedEffort(walked, 1.0, settings)).isWithin(1e-12).of(seen(walked))
+        assertThat(seen(walked)).isLessThan(uptake(walked))
         // the settings are held to their ranges
         assertThat(ActivityCurve.Settings(3.0, 7.0, 0.1).limited()).isEqualTo(ActivityCurve.Settings(2.0, 5.0, 0.2))
         assertThat(ActivityCurve.Settings(-1.0, -1.0, 1.5).limited()).isEqualTo(ActivityCurve.Settings(0.0, 0.0, 1.0))
@@ -437,30 +447,39 @@ class ActivityCurveTest {
     }
 
     @Test
-    fun theStopNowForecastLeavesNineAndAHalfMinutesOfTheUptakeToCome() {
+    fun theStopNowForecastLeavesWhatThePoolsAndTheSensorStillHold() {
         // 30 minutes at 130 steps/min (intensity 1), then stop: the last 4 minutes still count in the 5-minute averages
         val walked = run(minutes(130, 30)).last()
         val pending = DoubleArray(ActivityCurve.SMOOTHING_MINUTES - 1) { 1.0 }
         val forecast = ActivityCurve.effortForecast(walked, pending, 1.0)
         assertThat(forecast).hasLength(ActivityCurve.FORECAST_MINUTES + 1)
-        assertThat(forecast[0]).isWithin(0.001).of(106.410)                    // mg/dL an hour, the uptake now
-        assertThat(forecast[0]).isWithin(1e-12).of(ActivityCurve.effortUptake(walked, 1.0))
-        // (5 + 10) / 2 + 2 minutes' worth of it still to come: 5 and 10 the pools' time constants, 2 the pending minutes
+        // mg/dL an hour: what the CGM shows now, a CGM lag behind the 106.4 the muscle is taking up
+        assertThat(forecast[0]).isWithin(0.001).of(96.352)
+        assertThat(forecast[0]).isWithin(1e-12).of(ActivityCurve.effortSeen(walked, 1.0))
+        assertThat(ActivityCurve.effortUptake(walked, 1.0)).isWithin(0.001).of(106.410)
+        // 18 minutes' worth of the visible uptake still to come: the (5 + 10) / 2 + 2 the pools hold -- 5 and 10 their
+        // time constants, 2 the pending minutes -- and the 8 of the sensor's own lag on top
         val toCome = EffortAccounting.toCome(forecast)
-        assertThat(toCome).isWithin(0.01).of(16.86)                            // mg/dL
-        assertThat(toCome / forecast[0] * 60.0).isWithin(0.05).of(9.5)         // minutes' worth
-        // it only fades from now on, and the late pool takes no part in it
-        for (k in 1..ActivityCurve.FORECAST_MINUTES) assertThat(forecast[k]).isLessThan(forecast[k - 1])
+        assertThat(toCome).isWithin(0.01).of(28.84)                            // mg/dL
+        assertThat(toCome / forecast[0] * 60.0).isWithin(0.05).of(17.96)       // minutes' worth
+        // without a CGM lag it is the pools' own 9.5 minutes, and the uptake in blood
+        val unlagged = ActivityCurve.effortForecast(run(minutes(130, 30), cgmLag = 0.0).last(), pending, 1.0, cgmLag = 0.0)
+        assertThat(unlagged[0]).isWithin(0.001).of(106.410)
+        assertThat(EffortAccounting.toCome(unlagged) / unlagged[0] * 60.0).isWithin(0.05).of(9.51)
+        // the sensor is still catching up when the steps stop, so the visible uptake rises for two more minutes and only
+        // then fades; the late pool takes no part in it
+        assertThat((0..10).maxBy { forecast[it] }).isEqualTo(2)
+        for (k in 4..ActivityCurve.FORECAST_MINUTES) assertThat(forecast[k]).isLessThan(forecast[k - 1])
         assertThat(forecast.last()).isLessThan(1e-9)
         assertThat(ActivityCurve.effortForecast(walked.copy(late = 0.9), pending, 1.0).toList()).isEqualTo(forecast.toList())
         // the uptake and the forecast scale with the weight and with the pools, so how full they are changes neither the
         // shape nor the minutes' worth
         val doubled = ActivityCurve.effortForecast(walked, pending, 2.0)
         for (k in forecast.indices) assertThat(doubled[k]).isWithin(1e-9).of(2.0 * forecast[k])
-        // 20 minutes after the walk the fast pool is the emptier of the two, so what is left is mostly carry-over and
-        // the minutes' worth rises toward its 10 minutes
+        // 20 minutes after the walk the fast pool is the emptier of the two, so what is left is mostly carry-over, and
+        // the sensor is by then nearly caught up: the minutes' worth falls back toward the pools' own
         val faded = ActivityCurve.effortForecast(ActivityCurve.rest(walked, 20), DoubleArray(4), 1.0)
-        assertThat(EffortAccounting.toCome(faded) / faded[0] * 60.0).isWithin(0.05).of(9.38)
+        assertThat(EffortAccounting.toCome(faded) / faded[0] * 60.0).isWithin(0.05).of(10.71)
     }
 
     @Test
@@ -474,12 +493,13 @@ class ActivityCurveTest {
             // it holds at the uptake of the moment while it carries on, creeping up as the pools finish filling, and
             // then fades as stopping does
             assertThat(fc[carryOn]).isAtLeast(fc[0] * 0.99)
-            assertThat(fc[carryOn]).isAtMost(fc[0] * 1.06)
+            assertThat(fc[carryOn]).isAtMost(fc[0] * 1.15)
             assertThat(fc[carryOn + 60]).isLessThan(0.05 * fc[0])
-            // what is still to come is the carried-on minutes plus the 9.5 the pools hold, and a little more as they fill
+            // what is still to come is the carried-on minutes plus the 18 the pools and the sensor hold, and a little
+            // more as they fill
             val minutes = EffortAccounting.toCome(fc) / fc[0] * 60.0
-            assertThat(minutes).isAtLeast(carryOn + 9.0)
-            assertThat(minutes).isAtMost(carryOn + 11.0)
+            assertThat(minutes).isAtLeast(carryOn + 19.0)
+            assertThat(minutes).isAtMost(carryOn + 23.0)
         }
         // 0 is the stop-now forecast, and the carried-on minutes only ever add
         assertThat(ActivityCurve.effortForecast(walked, pending, 1.0, 0).toList()).isEqualTo(stopNow.toList())
@@ -500,16 +520,16 @@ class ActivityCurveTest {
     @Test
     fun aShortBoutsUptakeStillRisesAfterItStops() {
         // the smoothing holds back most of a short bout's work: it reaches the pools after the steps stop
-        for ((length, expected) in listOf(60 to 9.51, 20 to 9.54, 10 to 10.05, 5 to 12.74, 1 to 35.68)) {
+        for ((length, expected) in listOf(60 to 17.07, 20 to 19.81, 10 to 28.45, 5 to 56.06, 1 to 307.37)) {
             val state = run(minutes(130, length)).last()
             val pending = DoubleArray(ActivityCurve.SMOOTHING_MINUTES - 1) { k -> if (k >= ActivityCurve.SMOOTHING_MINUTES - 1 - length) 1.0 else 0.0 }
             val forecast = ActivityCurve.effortForecast(state, pending, 1.0)
-            assertThat(EffortAccounting.toCome(forecast) / forecast[0] * 60.0).isWithin(0.02).of(expected)
+            assertThat(EffortAccounting.toCome(forecast) / forecast[0] * 60.0).isWithin(0.05).of(expected)
         }
-        // after a single minute the uptake peaks 4 minutes later, as the 5-minute average empties
+        // after a single minute the uptake peaks 8 minutes later: 4 as the 5-minute average empties, and the CGM lag on top
         val oneMinute = run(minutes(130, 1)).last()
         val forecast = ActivityCurve.effortForecast(oneMinute, doubleArrayOf(0.0, 0.0, 0.0, 1.0), 1.0)
-        assertThat((0..10).maxBy { forecast[it] }).isEqualTo(4)
+        assertThat((0..15).maxBy { forecast[it] }).isEqualTo(8)
     }
 
     @Test
@@ -517,8 +537,8 @@ class ActivityCurveTest {
         // 90 minutes marked at 1.6: the liver makes up for all of it now, and the adrenaline fades within minutes
         val marked = run(minutes(0, 90), workout = 1L..90L, workoutIntensity = 1.6).last()
         val forecast = ActivityCurve.effortForecast(marked, DoubleArray(4) { 1.6 }, 1.0)
-        assertThat(forecast[0]).isLessThan(0.001)
-        assertThat(forecast.max()).isWithin(0.1).of(73.9)
+        assertThat(forecast[0]).isLessThan(0.01)
+        assertThat(forecast.max()).isWithin(0.1).of(43.4)                       // the CGM lag spreads the peak
         assertThat(EffortAccounting.toCome(forecast)).isWithin(0.05).of(17.42)   // mg/dL, as a brisk walk leaves
     }
 
@@ -549,13 +569,15 @@ class ActivityCurveTest {
 
     @Test
     fun storedStateRoundTripsAndBadStateIsIgnored() {
-        val s = State(0.1, 0.2, 0.3, 0.4)
+        val s = State(0.1, 0.2, 0.3, 0.4, 0.15)
         assertThat(ActivityCurve.decode(ActivityCurve.encode(29_505_678L, s))).isEqualTo(29_505_678L to s)
-        // a state stored before the adrenaline share reads as none
-        assertThat(ActivityCurve.decode("29505678,0.1,0.2,0.3")).isEqualTo(29_505_678L to State(0.1, 0.2, 0.3))
+        // a state stored before the adrenaline share reads as none, and one from before the CGM stage as a sensor that
+        // has caught up with the uptake the pools hold
+        assertThat(ActivityCurve.decode("29505678,0.1,0.2,0.3")).isEqualTo(29_505_678L to State(0.1, 0.2, 0.3, 0.0, 0.1 + 0.2))
+        assertThat(ActivityCurve.decode("29505678,0.1,0.2,0.3,0.5")).isEqualTo(29_505_678L to State(0.1, 0.2, 0.3, 0.5, (0.1 + 0.2) * 0.5))
         assertThat(ActivityCurve.decode("")).isNull()
         assertThat(ActivityCurve.decode("1,2,3")).isNull()
-        assertThat(ActivityCurve.decode("1,0.1,0.2,0.3,0.4,0.5")).isNull()
+        assertThat(ActivityCurve.decode("1,0.1,0.2,0.3,0.4,0.5,0.6")).isNull()
         assertThat(ActivityCurve.decode("x,0.1,0.2,0.3")).isNull()
         assertThat(ActivityCurve.decode("1,-0.1,0.2,0.3")).isNull()
         assertThat(ActivityCurve.decode("1,NaN,0.2,0.3")).isNull()
