@@ -38,7 +38,7 @@ class ActivityCurveTest {
     /** The CGM lag the tests work at: the setting's own default (DoubleKey.InsulinTrafficJamCgmLag). */
     private val LAG = 8.0
 
-    private fun ratio(state: State) = ActivityCurve.ratio(state, 1.0, 0.5)
+    private fun ratio(state: State) = ActivityCurve.ratio(state, 1.0)
     private fun uptake(state: State) = ActivityCurve.effortUptake(state, 1.0)
     private fun seen(state: State) = ActivityCurve.effortSeen(state, 1.0)
     private fun minutes(steps: Int, n: Int) = List(n) { steps }
@@ -73,7 +73,7 @@ class ActivityCurveTest {
         assertThat(night.map { ratio(s[it]) }.average()).isWithin(0.015).of(0.93)
         assertThat(nextDay.map { ratio(s[it]) }.average()).isWithin(0.015).of(0.98)
         // at recovery weight 5, the size of the clamp studies, about a quarter
-        val clamp = { i: Int -> ActivityCurve.ratio(s[i], 5.0, 0.5) }
+        val clamp = { i: Int -> ActivityCurve.ratio(s[i], 5.0) }
         assertThat(night.map(clamp).average()).isWithin(0.015).of(0.73)
         assertThat(nextDay.map(clamp).average()).isWithin(0.015).of(0.91)
     }
@@ -194,7 +194,7 @@ class ActivityCurveTest {
         val second = run(minutes(0, 45) + gap + session + after)
         for (i in both.indices) {
             assertThat(both[i].late).isAtLeast(maxOf(first[i].late, second[i].late))
-            assertThat(ActivityCurve.isfRatio(both[i], 1.0)).isAtMost(minOf(ActivityCurve.isfRatio(first[i], 1.0), ActivityCurve.isfRatio(second[i], 1.0)))
+            assertThat(ActivityCurve.ratio(both[i], 1.0)).isAtMost(minOf(ActivityCurve.ratio(first[i], 1.0), ActivityCurve.ratio(second[i], 1.0)))
         }
         assertThat(both.indices.maxOf { both[it].late - first[it].late - second[it].late }).isWithin(0.01).of(0.14)
     }
@@ -220,20 +220,17 @@ class ActivityCurveTest {
     }
 
     @Test
-    fun weightsAndFloorShapeTheRatio() {
+    fun theRecoveryWeightShapesTheRatio() {
         // the effort is no part of the ratio, whatever its weight
         val fastOnly = State(fast = 0.15, carry = 0.05)
-        assertThat(ActivityCurve.ratio(fastOnly, 1.0, 0.2)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(fastOnly, 1.0)).isEqualTo(1.0)
         val lateOnly = State(late = 0.5)
-        assertThat(ActivityCurve.ratio(lateOnly, 1.0, 0.5)).isWithin(1e-12).of(0.91)
-        assertThat(ActivityCurve.ratio(lateOnly, 2.0, 0.5)).isWithin(1e-12).of(0.83)
-        assertThat(ActivityCurve.ratio(lateOnly, 5.0, 0.5)).isWithin(1e-12).of(0.67)
-        assertThat(ActivityCurve.ratio(lateOnly, 0.0, 0.5)).isEqualTo(1.0)
-        // the floor holds, and a floor of 1 leaves the basal rate alone
-        assertThat(ActivityCurve.ratio(State(late = 0.98), 5.0, 0.6)).isEqualTo(0.6)
-        assertThat(ActivityCurve.ratio(State(fast = 1.0, late = 0.5), 1.0, 1.0)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(lateOnly, 1.0)).isWithin(1e-12).of(0.91)
+        assertThat(ActivityCurve.ratio(lateOnly, 2.0)).isWithin(1e-12).of(0.83)
+        assertThat(ActivityCurve.ratio(lateOnly, 5.0)).isWithin(1e-12).of(0.67)
+        assertThat(ActivityCurve.ratio(lateOnly, 0.0)).isEqualTo(1.0)
         // the last traces of the late pool count as no activity
-        assertThat(ActivityCurve.ratio(State(late = 0.004), 1.0, 0.5)).isEqualTo(1.0)
+        assertThat(ActivityCurve.ratio(State(late = 0.004), 1.0)).isEqualTo(1.0)
     }
 
     @Test
@@ -283,76 +280,66 @@ class ActivityCurveTest {
     }
 
     @Test
-    fun theIsfTakesTheLatePartOnly() {
-        val lateOnly = State(late = 0.5)
-        assertThat(ActivityCurve.isfRatio(lateOnly, 1.0)).isWithin(1e-12).of(0.91)
-        assertThat(ActivityCurve.isfRatio(lateOnly, 2.0)).isWithin(1e-12).of(0.83)
-        assertThat(ActivityCurve.isfRatio(lateOnly, 0.0)).isEqualTo(1.0)
-        assertThat(ActivityCurve.isfRatio(State(fast = 1.0, carry = 0.5, late = 0.5), 1.0)).isWithin(1e-12).of(0.91)
-        assertThat(ActivityCurve.isfRatio(State(late = 0.9), 10.0)).isEqualTo(ActivityCurve.ISF_RATIO_FLOOR)  // its own limit holds, beyond the setting's range too
-        // a brisk 30-minute walk: the basal rate and the ISF take the same recovery part, while the effort is counted
-        // as insulin activity apart
+    fun theRatioTakesTheLatePartOnly() {
+        // the floor holds, beyond the weight's own range too
+        assertThat(ActivityCurve.ratio(State(late = 0.9), 10.0)).isEqualTo(ActivityCurve.RATIO_FLOOR)
+        assertThat(ActivityCurve.ratio(State(fast = 1.0, carry = 0.5, late = 0.5), 1.0)).isWithin(1e-12).of(0.91)
+        // a brisk 30-minute walk: the basal rate, the ISF and iobTH take the same recovery part, while the effort is
+        // counted as insulin activity apart
         val s = run(minutes(110, 30) + minutes(0, 480))
-        assertThat(listOf(29, 59, 149, 509).map { ActivityCurve.isfRatio(s[it], 1.0) }).containsExactly(0.97, 0.97, 0.97, 1.0).inOrder()
+        assertThat(listOf(29, 59, 149, 509).map { ratio(s[it]) }).containsExactly(0.97, 0.97, 0.97, 1.0).inOrder()
         assertThat(uptake(s[29])).isGreaterThan(60.0)
         assertThat(uptake(s[509])).isLessThan(1e-9)
-        for (i in s.indices) assertThat(ratio(s[i])).isEqualTo(ActivityCurve.isfRatio(s[i], 1.0))
     }
 
     @Test
     fun theFloorSettingBoundsTheBasalRatioAloneAndTheIsfRatioHasALimitOfItsOwn() {
         // the end of a brisk 30-minute walk: the recovery part 0.97
         val walked = run(minutes(110, 30) + minutes(0, 10))[29]
-        // whatever the floor set for the basal ratio, even 1, which leaves the basal rate alone, the ISF ratio stays the same
-        for (floor in listOf(0.2, 0.5, 0.7, 1.0)) {
-            assertThat(ActivityCurve.ratio(walked, 1.0, floor)).isEqualTo(maxOf(floor, 0.97))
-            assertThat(ActivityCurve.isfRatio(walked, 1.0)).isEqualTo(0.97)
-        }
+        assertThat(ActivityCurve.ratio(walked, 1.0)).isEqualTo(0.97)
         // the late pool saturates below 1: after a day at the top intensity the ISF ratio is 0.84 at recovery weight 1 and
         // 0.72 at 2; at the top of the weight's range, 5, the recovery part is just above the ISF ratio's limit, which it
         // reaches rounded
         val endless = run(minutes(180, 24 * 60)).last()
-        assertThat(ActivityCurve.isfRatio(endless, 1.0)).isEqualTo(0.84)
-        assertThat(ActivityCurve.isfRatio(endless, 2.0)).isEqualTo(0.72)
-        assertThat(ActivityCurve.recoveryPart(endless, 5.0)).isGreaterThan(ActivityCurve.ISF_RATIO_FLOOR)
-        assertThat(ActivityCurve.isfRatio(endless, 5.0)).isEqualTo(ActivityCurve.ISF_RATIO_FLOOR)
+        assertThat(ActivityCurve.ratio(endless, 1.0)).isEqualTo(0.84)
+        assertThat(ActivityCurve.ratio(endless, 2.0)).isEqualTo(0.72)
+        assertThat(ActivityCurve.recoveryPart(endless, 5.0)).isGreaterThan(ActivityCurve.RATIO_FLOOR)
+        assertThat(ActivityCurve.ratio(endless, 5.0)).isEqualTo(ActivityCurve.RATIO_FLOOR)
     }
 
     @Test
-    fun theMonitorSetsTheCurvesRatiosWhileEitherIsBelowOneOrTheEffortIsUnderWayAndItsOwnOtherwise() {
-        val settings = ActivityCurve.Settings(1.0, 1.0, 0.5)
-        // the end of a brisk 30-minute walk: both ratios the recovery part, 0.97
+    fun theMonitorSetsTheCurvesRatioWhileItIsBelowOneOrTheBodyIsMovingAndItsOwnOtherwise() {
+        val settings = ActivityCurve.Settings(1.0, 1.0)
+        // the end of a brisk 30-minute walk: the recovery part, 0.97, for the basal rate, the ISF and iobTH alike
         val walked = run(minutes(110, 30) + minutes(0, 10))[29]
         // the curve's, whatever the monitor sets without it
-        assertThat(ActivityCurve.applied(walked, 1.3, settings)).isEqualTo(0.97 to 0.97)
-        assertThat(ActivityCurve.applied(walked, 1.0, settings)).isEqualTo(0.97 to 0.97)
-        // with the floor at 1 the basal ratio stays at 1 while the ISF ratio follows the recovery: still the curve's
-        assertThat(ActivityCurve.applied(walked, 1.3, settings.copy(floor = 1.0))).isEqualTo(1.0 to 0.97)
-        // the first minutes of a walk, before the recovery shows in a ratio: the curve's 1 and 1, not inactivity's
+        assertThat(ActivityCurve.applied(walked, 1.3, settings)).isEqualTo(0.97)
+        assertThat(ActivityCurve.applied(walked, 1.0, settings)).isEqualTo(0.97)
+        // the first minutes of a walk, before the recovery shows in a ratio: the curve's 1, not inactivity's
         val starting = State(fast = 0.2, carry = 0.1)
-        assertThat(ActivityCurve.ratio(starting, 1.0, 0.5)).isEqualTo(1.0)
-        assertThat(ActivityCurve.applied(starting, 1.3, settings)).isEqualTo(1.0 to 1.0)
+        assertThat(ActivityCurve.ratio(starting, 1.0)).isEqualTo(1.0)
+        assertThat(ActivityCurve.applied(starting, 1.3, settings)).isEqualTo(1.0)
         // the last traces of an uptake count as none
-        assertThat(ActivityCurve.applied(State(carry = 0.005), 1.3, settings)).isEqualTo(1.3 to 1.3)
+        assertThat(ActivityCurve.applied(State(carry = 0.005), 1.3, settings)).isEqualTo(1.3)
         assertThat(ActivityCurve.moving(State(carry = ActivityCurve.MOVING_POOLS))).isTrue()
         assertThat(ActivityCurve.moving(State(carry = ActivityCurve.MOVING_POOLS, adrenaline = 0.5))).isFalse()
-        // with both weights at 0 the curve asks for nothing, but a moving body is still not an inactive one: 1 and 1,
-        // not inactivity's raised ratio. The movement test reads the pools, which no weight scales.
-        assertThat(ActivityCurve.applied(walked, 1.3, ActivityCurve.Settings(0.0, 0.0, 0.5))).isEqualTo(1.0 to 1.0)
+        // with both weights at 0 the curve asks for nothing, but a moving body is still not an inactive one: 1, not
+        // inactivity's raised ratio. The movement test reads the pools, which no weight scales.
+        assertThat(ActivityCurve.applied(walked, 1.3, ActivityCurve.Settings(0.0, 0.0))).isEqualTo(1.0)
         assertThat(ActivityCurve.moving(walked)).isTrue()
-        // no activity at all: the monitor's own ratio, inactivity's or 1, for both
+        // no activity at all: the monitor's own ratio, inactivity's or 1
         assertThat(ActivityCurve.moving(State())).isFalse()
-        assertThat(ActivityCurve.applied(State(), 1.15, settings)).isEqualTo(1.15 to 1.15)
-        assertThat(ActivityCurve.applied(State(), 1.0, settings)).isEqualTo(1.0 to 1.0)
-        // a monitor that sets none, switched off or overridden by a temp target: 1 and 1, and no uptake counted
-        assertThat(ActivityCurve.applied(walked, null, settings)).isEqualTo(1.0 to 1.0)
+        assertThat(ActivityCurve.applied(State(), 1.15, settings)).isEqualTo(1.15)
+        assertThat(ActivityCurve.applied(State(), 1.0, settings)).isEqualTo(1.0)
+        // a monitor that sets none, switched off or overridden by a temp target: 1, and no uptake counted
+        assertThat(ActivityCurve.applied(walked, null, settings)).isEqualTo(1.0)
         assertThat(ActivityCurve.appliedEffort(walked, null, settings)).isEqualTo(0.0)
-        // the gate asks whether the body is working, so it reads the uptake in blood; what is counted is what the CGM shows
+        // what is counted is what the CGM shows, which lags the uptake in blood the movement test reads
         assertThat(ActivityCurve.appliedEffort(walked, 1.0, settings)).isWithin(1e-12).of(seen(walked))
         assertThat(seen(walked)).isLessThan(uptake(walked))
         // the settings are held to their ranges
-        assertThat(ActivityCurve.Settings(3.0, 7.0, 0.1).limited()).isEqualTo(ActivityCurve.Settings(2.0, 5.0, 0.2))
-        assertThat(ActivityCurve.Settings(-1.0, -1.0, 1.5).limited()).isEqualTo(ActivityCurve.Settings(0.0, 0.0, 1.0))
+        assertThat(ActivityCurve.Settings(3.0, 7.0).limited()).isEqualTo(ActivityCurve.Settings(2.0, 5.0))
+        assertThat(ActivityCurve.Settings(-1.0, -1.0).limited()).isEqualTo(ActivityCurve.Settings(0.0, 0.0))
     }
 
     @Test
@@ -407,7 +394,7 @@ class ActivityCurveTest {
             val full = ActivityCurve.UPTAKE_MGDL_PER_HOUR * (marked[i].fast + marked[i].carry)
             assertThat(uptake(marked[i])).isAtMost(0.0025 * full)
             // the basal rate and the ISF take the recovery part
-            assertThat(ratio(marked[i])).isEqualTo(ActivityCurve.isfRatio(marked[i], 1.0))
+            assertThat(ratio(marked[i])).isEqualTo(ActivityCurve.ratio(marked[i], 1.0))
         }
         // once it ends the adrenaline fades within minutes, while the carry-over pool's uptake goes on: the uptake comes
         // after, mg/dL an hour, mostly within half an hour

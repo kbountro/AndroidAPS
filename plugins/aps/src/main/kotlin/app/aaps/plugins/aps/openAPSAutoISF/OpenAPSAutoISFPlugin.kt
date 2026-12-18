@@ -242,7 +242,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             .observeOn(aapsSchedulers.io)
             .subscribe({
                            if (it.isChanged(DoubleKey.ActivityFastWeight.key) || it.isChanged(DoubleKey.ActivityLateWeight.key) ||
-                               it.isChanged(DoubleKey.ActivityFloor.key) || it.isChanged(DoubleKey.InsulinTrafficJamCgmLag.key)
+                               it.isChanged(DoubleKey.InsulinTrafficJamCgmLag.key)
                            ) recomputeActivityHistory()
                        }, { aapsLogger.error(LTag.APS, "Activity curve settings", it) })
         var count = 0
@@ -852,9 +852,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val settings = activitySettings()
         val activityEffortWeight = settings.fastWeight
         val activityRecoveryWeight = settings.lateWeight
-        val activityFloor = settings.floor
-        val curveRatio = ActivityCurve.ratio(pools, activityRecoveryWeight, activityFloor)
-        val curveIsfRatio = ActivityCurve.isfRatio(pools, activityRecoveryWeight)
+        val curveRatio = ActivityCurve.ratio(pools, activityRecoveryWeight)
         val curveRecoveryPart = ActivityCurve.recoveryPart(pools, activityRecoveryWeight)
         // The effort part: the muscle's uptake now and its course ahead, which the loop counts as insulin activity
         // (EffortAccounting). The last minutes' steps still count in the 5-minute averages ahead, and the effort is taken
@@ -930,7 +928,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // high temp target switches the monitor off.
         val monitorOn = activityDetection && !(isTempTarget && target_bg > 99)
         val otherwise = if (monitorOn) otherwiseRatio else null
-        val (activityRatio, activityIsfRatio) = ActivityCurve.applied(pools, otherwise, settings)
+        // one ratio for the basal rate, the ISF and iobTH alike: with the effort counted as insulin activity, only the
+        // recovery is left in it
+        val activityRatio = ActivityCurve.applied(pools, otherwise, settings)
+        val activityIsfRatio = activityRatio
         // the uptake to count, none where the monitor sets nothing
         lastEffortForecast = if (otherwise == null) null else effortForecast
         // for the loop run to record, so that its ratios and uptake can be worked out again when a weight or the floor changes
@@ -939,15 +940,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             when {
                 !activityDetection                       -> "Activity monitor disabled in settings$curveLog"
                 !monitorOn                               -> "Activity monitor disabled: tempTarget above 99$curveLog"
-                curveRatio < 1.0 || curveIsfRatio < 1.0 || ActivityCurve.moving(pools) ->
-                    "Activity monitor detected activity, basal ratio: $activityRatio, ISF ratio: $activityIsfRatio$curveLog"
+                curveRatio < 1.0 || ActivityCurve.moving(pools) ->
+                    "Activity monitor detected activity, recovery ratio: $activityRatio$curveLog"
                 else                                     -> "$otherwiseLog$curveLog"
             }
         )
         preferences.put(DoubleKey.ActivityMonitorRatio, activityRatio)
         preferences.put(DoubleKey.ActivityMonitorIsfRatio, activityIsfRatio)
-        var activityMsg = "Activity Monitor json: {\"activity_floor\":$activityFloor,\"activity_fast_weight\":$activityEffortWeight,\"activity_late_weight\":$activityRecoveryWeight"
-        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"adrenaline\":${pools.adrenaline},\"curve_ratio\":$curveRatio,\"curve_isf_ratio\":$curveIsfRatio,\"activity_ratio\":$activityRatio,\"activity_isf_ratio\":$activityIsfRatio"
+        var activityMsg = "Activity Monitor json: {\"activity_fast_weight\":$activityEffortWeight,\"activity_late_weight\":$activityRecoveryWeight"
+        activityMsg += ",\"fast\":${pools.fast},\"carry\":${pools.carry},\"late\":${pools.late},\"adrenaline\":${pools.adrenaline},\"curve_ratio\":$curveRatio,\"activity_ratio\":$activityRatio"
         activityMsg += ",\"effort_uptake\":$effortUptake,\"effort_to_come\":$effortToCome,\"effort_counted\":${otherwise != null}"
         activityMsg += ",\"inactivity_scale_factor\":$inactivity_scale_factor"
         activityMsg += ",\"recentSteps5Minutes\":$recentSteps5Minutes,\"recentSteps10Minutes\":$recentSteps10Minutes,\"recentSteps15Minutes\":$recentSteps15Minutes"
@@ -960,7 +961,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     /** The activity curve's settings, held to their ranges. */
     internal fun activitySettings(): ActivityCurve.Settings = ActivityCurve.Settings(
-        preferences.get(DoubleKey.ActivityFastWeight), preferences.get(DoubleKey.ActivityLateWeight), preferences.get(DoubleKey.ActivityFloor)
+        preferences.get(DoubleKey.ActivityFastWeight), preferences.get(DoubleKey.ActivityLateWeight)
     ).limited()
 
     /**
@@ -983,8 +984,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             val reseen = ActivityCurve.reseen(recorded.map { it.time to it.pools }, cgmLag)
             val runs = recorded.mapIndexed { i, run -> run.copy(pools = reseen[i]) }
             val ratios = runs.map { it.time to ActivityCurve.applied(it.pools, it.otherwise, settings) }
-            activityMultiplierHistory.replace(ratios.map { (time, applied) -> time to applied.first })
-            activityCurveHistory.replace(ratios.map { (time, applied) -> ActivityCurveHistory.Entry(time, applied.second) })
+            activityMultiplierHistory.replace(ratios)
+            activityCurveHistory.replace(ratios.map { (time, ratio) -> ActivityCurveHistory.Entry(time, ratio) })
             activityEffortHistory.replace(runs.map { ActivityEffortHistory.Entry(it.time, ActivityCurve.appliedEffort(it.pools, it.otherwise, settings)) })
             runs.first().time
         }
@@ -1065,7 +1066,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             }
             val applied = ActivityCurve.applied(pools, otherwise, settings)
             val isfRatio = if (time < isfUntil)
-                applied.second.also { entries.add(ActivityCurveHistory.Entry(time, it)) }
+                applied.also { entries.add(ActivityCurveHistory.Entry(time, it)) }
             else {
                 while (recorded + 1 < isfRecorded.size && isfRecorded[recorded + 1].time <= time) recorded++
                 isfRecorded[recorded].isfRatio
@@ -1073,7 +1074,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             if (time < runsUntil) {
                 runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
                 // the basal rate the body needed in that slot, for the insulin engine to count the delivered basal against
-                multipliers.add(time to applied.first)
+                multipliers.add(time to applied)
             }
             if (time < effortUntil)
                 efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))
@@ -1579,7 +1580,6 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 title = rh.gs(R.string.activity_monitor_title)
                 summary = rh.gs(R.string.activity_monitor_summary)
                 addPreference(AdaptiveSwitchPreference(ctx = context, booleanKey = BooleanKey.ActivityMonitorDetection, summary = R.string.activity_monitor_summary, title = R.string.activity_monitor_title))
-                addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityFloor, dialogMessage = R.string.activity_floor_summary, title = R.string.activity_floor_title))
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityFastWeight, dialogMessage = R.string.activity_fast_weight_summary, title = R.string.activity_fast_weight_title))
                 addPreference(AdaptiveDoublePreference(ctx = context, doubleKey = DoubleKey.ActivityLateWeight, dialogMessage = R.string.activity_late_weight_summary, title = R.string.activity_late_weight_title))
                 addPreference(AdaptiveIntPreference(ctx = context, intKey = IntKey.ActivityEffortCarryOn, dialogMessage = R.string.activity_effort_carry_on_summary, title = R.string.activity_effort_carry_on_title))

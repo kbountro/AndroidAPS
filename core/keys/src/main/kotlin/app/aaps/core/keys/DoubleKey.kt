@@ -66,7 +66,6 @@ enum class DoubleKey(
     // counts as insulin activity) and of its recovery part (the raised insulin sensitivity of the hours after); the keys
     // keep the parts' first names, fast and late. Both weights at 0 turn the curve off; a floor of 1.0 leaves the basal
     // rate alone.
-    ActivityFloor("activity_floor", 0.5, 0.2, 1.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
     ActivityFastWeight("activity_fast_weight", 1.0, 0.0, 2.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
     ActivityLateWeight("activity_late_weight", 1.0, 0.0, 5.0, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),
     InactivityScaleFactor("inactivity_scale_factor", 1.0, 0.0, 1.5, defaultedBySM = true, dependency = BooleanKey.ActivityMonitorDetection),

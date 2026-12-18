@@ -94,11 +94,11 @@ import kotlin.math.round
  * what the CGM shows.
  *
  * The recovery part, 1 / (1 + lateWeight * LATE_SENSITIVITY * late) ([recoveryPart]), is the raised insulin sensitivity
- * of the hours after. The basal ratio is the recovery part, not below the floor setting ([ratio]); the ISF ratio, which
- * iobTH takes too, is the recovery part, not below [ISF_RATIO_FLOOR] ([isfRatio]); both rounded to 0.01, so that the last
- * traces of the late pool count as no activity at all. The loop puts the basal ratio on the basal rate. The floor setting
- * bounds the basal ratio alone, and 1 leaves the basal rate alone; the ISF ratio has a fixed limit of its own, so that
- * the floor set for the basal rate neither cuts off the recovery nor lets it go further.
+ * of the hours after. The recovery ratio is that part, not below [RATIO_FLOOR] and rounded to 0.01 so that the late
+ * pool's last traces count as no activity at all ([ratio]). One ratio serves the basal rate, the ISF and iobTH alike: it
+ * states how much less insulin the body needs, and a ratio of the basal rate is how the loop holds that insulin back.
+ * They were once two, with a floor setting of its own on the basal rate, from when the effort part cut the basal too;
+ * with the effort counted as insulin activity instead, only the recovery is left and there is nothing to tell apart.
  */
 internal object ActivityCurve {
 
@@ -184,11 +184,11 @@ internal object ActivityCurve {
     const val ADRENALINE_MINUTES = 5.0
 
     /**
-     * The lowest ISF ratio, whatever the floor setting: insulin counts as at most twice as effective. The late pool
+     * The lowest recovery ratio: insulin counts as at most twice as effective. The late pool
      * saturates below 1, at 0.98 at the top intensity, so the recovery part stays above 0.84 at recovery weight 1, and
      * the limit holds only at the top of the weight's range, 5, after about 4.5 hours at the top intensity.
      */
-    const val ISF_RATIO_FLOOR = 0.5
+    const val RATIO_FLOOR = 0.5
 
     /**
      * The pools; [adrenaline], the share of the uptake (fast + carry) the liver makes up for, 0 to 1; and [seen], that
@@ -450,11 +450,11 @@ internal object ActivityCurve {
      */
     fun recoveryPart(state: State, lateWeight: Double): Double = 1.0 / (1.0 + lateWeight * LATE_SENSITIVITY * state.late)
 
-    /** The basal ratio: the recovery part, not below [floor], the floor setting; see the class description. */
-    fun ratio(state: State, lateWeight: Double, floor: Double): Double = limited(recoveryPart(state, lateWeight), floor)
-
-    /** The ISF ratio, which iobTH takes too: the recovery part, not below [ISF_RATIO_FLOOR]; see the class description. */
-    fun isfRatio(state: State, lateWeight: Double): Double = limited(recoveryPart(state, lateWeight), ISF_RATIO_FLOOR)
+    /**
+     * The recovery ratio, which the basal rate, the ISF and iobTH all take: the recovery part, not below [RATIO_FLOOR],
+     * rounded to 0.01; see the class description.
+     */
+    fun ratio(state: State, lateWeight: Double): Double = limited(recoveryPart(state, lateWeight), RATIO_FLOOR)
 
     /**
      * The recorded runs' pools with the CGM stage worked out again at [cgmLag], oldest first: [runs], each a time in
@@ -496,18 +496,16 @@ internal object ActivityCurve {
     fun moving(state: State): Boolean = inBlood(state) >= MOVING_POOLS
 
     /**
-     * The basal and ISF ratios the activity monitor sets from [state]: the curve's, [ratio] and [isfRatio], while either
-     * is below 1 or the body is [moving], and otherwise
-     * [otherwise] for both, the ratio it sets without the curve (inactivity's, or 1). 1 and 1 when [otherwise] is null:
-     * the monitor sets none (switched off, or a temp target sets the ratio instead). The loop decides with it on every
-     * run, and the recorded runs are worked out again with it when a weight or the floor changes (ActivityCurveRuns), so
-     * that both give the same.
+     * The ratio the activity monitor sets from [state]: the curve's [ratio] while it is below 1 or the body is [moving],
+     * and otherwise [otherwise], the ratio it sets without the curve (inactivity's, or 1). 1 when [otherwise] is null: the
+     * monitor sets none (switched off, or a temp target sets the ratio instead). The loop decides with it on every run,
+     * and the recorded runs are worked out again with it when a weight or the CGM lag changes (ActivityCurveRuns), so that
+     * both give the same.
      */
-    fun applied(state: State, otherwise: Double?, settings: Settings): Pair<Double, Double> {
-        if (otherwise == null) return 1.0 to 1.0
-        val basal = ratio(state, settings.lateWeight, settings.floor)
-        val isf = isfRatio(state, settings.lateWeight)
-        return if (basal < 1.0 || isf < 1.0 || moving(state)) basal to isf else otherwise to otherwise
+    fun applied(state: State, otherwise: Double?, settings: Settings): Double {
+        if (otherwise == null) return 1.0
+        val ratio = ratio(state, settings.lateWeight)
+        return if (ratio < 1.0 || moving(state)) ratio else otherwise
     }
 
     /**
@@ -517,11 +515,11 @@ internal object ActivityCurve {
     fun appliedEffort(state: State, otherwise: Double?, settings: Settings): Double =
         if (otherwise == null) 0.0 else effortSeen(state, settings.fastWeight)
 
-    /** The curve's settings: the effort (fast) weight, 0 to 2, the recovery (late) weight, 0 to 5, and the floor, 0.2 to 1. */
-    data class Settings(val fastWeight: Double, val lateWeight: Double, val floor: Double) {
+    /** The curve's settings: the effort (fast) weight, 0 to 2, and the recovery (late) weight, 0 to 5. */
+    data class Settings(val fastWeight: Double, val lateWeight: Double) {
 
         /** The same settings held to their ranges. */
-        fun limited(): Settings = Settings(fastWeight.coerceIn(0.0, 2.0), lateWeight.coerceIn(0.0, 5.0), floor.coerceIn(0.2, 1.0))
+        fun limited(): Settings = Settings(fastWeight.coerceIn(0.0, 2.0), lateWeight.coerceIn(0.0, 5.0))
     }
 
     /** [value] rounded to 0.01, at most 1 and not below [floor]. */
