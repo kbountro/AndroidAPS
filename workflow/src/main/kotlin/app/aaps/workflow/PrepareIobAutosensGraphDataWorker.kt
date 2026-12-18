@@ -247,8 +247,10 @@ class PrepareIobAutosensGraphDataWorker(
             // glucose the working muscle takes up without it (ActivityEffortHistory, mg/dL per hour, over 60 and over the
             // ISF). The ISF is the profile's own for that time of day, never the loop's variable sensitivity: AutoISF moves
             // that one as a dosing lever, not as a measure of how much glucose a unit really moves, so it would make this
-            // line wander with a heuristic.
-            val profileIsf = profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time))
+            // line wander with a heuristic. A profile switch's percentage is taken back out for the same reason: it scales
+            // the insulin given, not the glucose a unit of it moves, so leaving it in would step the line at every switch.
+            val profileIsf =
+                profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time)) * profile.percentage / 100.0
             val muscleUptake = if (time <= now) activityEffortHistory.uptakeAt(time) else effortForecastAt(time)
             val totalActivity = iob.activity + if (profileIsf > 0.0) muscleUptake / 60.0 / profileIsf else 0.0
             if (time <= now) totalArrayHist.add(ScaledDataPoint(time, totalActivity, data.overviewData.actScale))
