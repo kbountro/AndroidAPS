@@ -750,17 +750,30 @@ an hour five minutes after and is nearly gone half an hour after. Steps never ra
 jog, which lowers glucose, and a hard run. While the liver makes up for some of the uptake, the loop's
 log says how much.
 
-The graph menu on the home screen has a "Physical activity" graph (AutoISF, on the phone that loops;
-named apart from the insulin's "Activity"). It shows the two ratios as the loop applied them, which is
-all the curve does to the loop: the basal ratio (orange, thick) and the ISF ratio (purple), which iobTH
-takes too, both 1 when the monitor applied none (a temp target sets the ratio instead, or the monitor
-is off) and the same above 1 for inactivity. The label names them, "basal" and "ISF", in their colours.
-The ISF line is drawn over the basal line, so both show where they are the same, which they now always
-are, one recovery ratio serving both: the effort part is in the BGI and the insulin on
-board instead (the loop's log gives it in mg/dL an hour, with the glucose still to come). The basal ratio comes from the loop's own record of that multiplier
-(`ActivityMultiplierHistory`, two days), so it reaches back before an update. The ISF ratio is kept
-from each loop run in the preferences for two days (`ActivityCurveHistory`, at most one entry per 5
-minutes, a stretch of equal values as its first and last entry) rather than in the database: a new
+The home screen shows the curve's two parts in three places, each in the unit that part is measured in.
+
+The graph menu's **"Physical activity"** graph (AutoISF, on the phone that loops; named apart from the
+insulin's "Activity") draws the effort part, in mg/dL an hour: thick and orange, the uptake the loop
+counted as insulin activity, every 5 minutes up to now; thin and pale under it, what the muscle was
+taking up then, which runs a CGM lag ahead of it, so the gap between the two lines is the glucose the
+sensor had yet to show; and dashed from now on, what the loop expects if the activity carries on as it
+takes it to, a minute at a time. The label names the two measured lines, "counted" and "in blood", in
+their colours. The axis starts at 0 and reaches a tenth above the highest of them, at least 10 mg/dL an
+hour so that a quiet day does not magnify the pools' last traces.
+
+The recovery part is a sensitivity multiplier, so it is drawn with the other ones: **"Activity ISF"** in
+the graph menu takes the same scale as AutoISF's own ISF factors, centred on 1. It is one line, the
+recovery ratio the basal rate, the ISF and iobTH all take, 1 where the monitor applied none (a temp
+target sets the ratio instead, or the monitor is off) and above 1 for inactivity.
+
+The **"Activity"** graph (the insulin's own, on the main chart) gains a second line: the working muscle's
+share of the activity the loop is acting on, the counted uptake over the ISF of the time, which lands in
+the insulin's own U/h. The insulin's line is unchanged, and the two added up are what the loop acts on.
+
+The uptake is kept from each loop run in the preferences for two days (`ActivityEffortHistory`, at most
+one entry per 5 minutes, a stretch of none as its first entry alone), and the recovery ratio beside it
+(`ActivityCurveHistory`, at most one entry per 5 minutes, a stretch of equal values as its first and last
+entry) rather than in the database: a new
 database column needs a migration, and installing a build without it afterwards would make Room drop
 and rebuild the whole database (it falls back to that whenever a migration is missing). For the time
 before the first loop run that recorded it, it is worked out once per app start from the step counts in
@@ -768,7 +781,9 @@ the database, the phone's or the watch's 5-minute counts, each spread evenly ove
 through the same curve with the current recovery weight, after a day of counts before it to
 fill the pools. So after an update or a new install the graph shows the last two days at once, from the
 steps alone: a new install keeps the database but not the loop's own records, which the preferences hold
-and no settings export carries. Where the loop's record does show a ratio, it decides what the monitor set
+and no settings export carries. The basal multiplier the insulin engine counts the delivered basal
+against (`ActivityMultiplierHistory`) is no longer drawn: it is the same recovery ratio seen from the
+accounting's side, and the Activity ISF line already shows it. Where the loop's record does show a ratio, it decides what the monitor set
 beside the curve (inactivity's where it applied that, and none at all where a temp target or a monitor
 switched off left it none). Spread evenly, stop and go comes out lower there than in the loop's own
 minutes, and what the loop recorded is not replaced, unless a weight or the CGM lag changes (below).

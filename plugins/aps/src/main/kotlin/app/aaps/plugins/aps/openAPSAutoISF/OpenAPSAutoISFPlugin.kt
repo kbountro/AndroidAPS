@@ -172,6 +172,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     @Volatile internal var lastEffortForecast: DoubleArray? = null
         private set
 
+    /** What the muscle was taking up at the last run, mg/dL per hour, for the record the Physical activity graph draws. */
+    @Volatile internal var lastEffortInBlood: Double = 0.0
+        private set
+
     // last values
     override var lastAPSRun: Long = 0
     override val algorithm = APSResult.Algorithm.AUTO_ISF
@@ -700,10 +704,12 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             // and what the activity curve gave, so that both can be worked out again when its settings change
             lastCurveRun?.let { activityCurveRuns.record(it.copy(time = now, otherwise = if (tempTargetSetsRatio) null else it.otherwise)) }
             activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
-            // and, for the Physical activity graph, which draws the basal ratio from that record, the ratio the ISF and iobTH took
+            // and, for the Physical activity graph, the recovery ratio the basal rate, the ISF and iobTH took
             activityCurveHistory.record(now, if (activityApplied) activityIsfRatio else 1.0)
-            // and the uptake the loop counted, which the deviations of the past 5-minute steps take off
-            activityEffortHistory.record(now, if (tempTargetSetsRatio) 0.0 else effortForecast?.get(0) ?: 0.0)
+            // and the uptake the loop counted, which the deviations of the past 5-minute steps take off, with what the
+            // muscle was taking up then beside it: the graph draws both, and the gap is the CGM lag's own content
+            val counted = if (tempTargetSetsRatio) 0.0 else effortForecast?.get(0) ?: 0.0
+            activityEffortHistory.record(now, counted, if (tempTargetSetsRatio) 0.0 else lastEffortInBlood)
         }
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
@@ -934,6 +940,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val activityIsfRatio = activityRatio
         // the uptake to count, none where the monitor sets nothing
         lastEffortForecast = if (otherwise == null) null else effortForecast
+        lastEffortInBlood = if (otherwise == null) 0.0 else effortInBlood
+        // the forecast the graph draws ahead of now, from this run's own minute
+        activityEffortHistory.forecast = lastEffortForecast?.let { ActivityEffortHistory.Forecast(dateUtil.now(), it) }
         // for the loop run to record, so that its ratios and uptake can be worked out again when a weight or the floor changes
         lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, otherwise)
         consoleLog.add(
@@ -986,7 +995,14 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             val ratios = runs.map { it.time to ActivityCurve.applied(it.pools, it.otherwise, settings) }
             activityMultiplierHistory.replace(ratios)
             activityCurveHistory.replace(ratios.map { (time, ratio) -> ActivityCurveHistory.Entry(time, ratio) })
-            activityEffortHistory.replace(runs.map { ActivityEffortHistory.Entry(it.time, ActivityCurve.appliedEffort(it.pools, it.otherwise, settings)) })
+            activityEffortHistory.replace(
+                runs.map {
+                    ActivityEffortHistory.Entry(
+                        it.time, ActivityCurve.appliedEffort(it.pools, it.otherwise, settings),
+                        ActivityCurve.appliedInBlood(it.pools, it.otherwise, settings)
+                    )
+                }
+            )
             runs.first().time
         }
         aapsLogger.debug(LTag.APS, "Activity ratios worked out again from ${dateUtil.dateAndTimeString(from)} with $settings")
@@ -1077,7 +1093,13 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 multipliers.add(time to applied)
             }
             if (time < effortUntil)
-                efforts.add(ActivityEffortHistory.Entry(time, if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0))
+                efforts.add(
+                    ActivityEffortHistory.Entry(
+                        time,
+                        if (basalRatio == 1.0) ActivityCurve.appliedEffort(pools, otherwise, settings) else 0.0,
+                        if (basalRatio == 1.0) ActivityCurve.appliedInBlood(pools, otherwise, settings) else 0.0
+                    )
+                )
             time += fiveMinutes
         }
         synchronized(activityHistoryLock) {

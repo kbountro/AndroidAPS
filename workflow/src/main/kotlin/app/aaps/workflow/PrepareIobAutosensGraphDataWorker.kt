@@ -18,7 +18,6 @@ import app.aaps.core.graph.data.ScaledDataPoint
 import app.aaps.core.graph.data.Shape
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityEffortHistory
-import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
@@ -63,7 +62,6 @@ class PrepareIobAutosensGraphDataWorker(
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var glucoseStatusProvider: GlucoseStatusProvider
     @Inject lateinit var activityCurveHistory: ActivityCurveHistory
-    @Inject lateinit var activityMultiplierHistory: ActivityMultiplierHistory
     @Inject lateinit var activityEffortHistory: ActivityEffortHistory
     private var ctx: Context
 
@@ -115,6 +113,16 @@ class PrepareIobAutosensGraphDataWorker(
         }
     }
 
+    /**
+     * The uptake the loop expects at [time], mg/dL per hour, from the latest run's forecast (ActivityEffortHistory.Forecast,
+     * one entry a minute from the run's own time); 0 beyond it or where the loop counts none.
+     */
+    private fun effortForecastAt(time: Long): Double {
+        val forecast = activityEffortHistory.forecast ?: return 0.0
+        val minute = ((time - forecast.time) / 60_000L).toInt()
+        return if (minute in forecast.uptake.indices) forecast.uptake[minute] else 0.0
+    }
+
     override suspend fun doWorkAndLog(): Result {
         val data = dataWorkerStorage.pickupObject(inputData.getLong(DataWorkerStorage.STORE_KEY, -1)) as PrepareIobAutosensData?
             ?: return Result.failure(workDataOf("Error" to "missing input data"))
@@ -136,6 +144,8 @@ class PrepareIobAutosensGraphDataWorker(
 
         val actArrayHist: MutableList<ScaledDataPoint> = ArrayList()
         val actArrayPrediction: MutableList<ScaledDataPoint> = ArrayList()
+        val muscleArrayHist: MutableList<ScaledDataPoint> = ArrayList()
+        val muscleArrayPrediction: MutableList<ScaledDataPoint> = ArrayList()
         val now = dateUtil.now().toDouble()
         data.overviewData.maxIAValue = 0.0
 
@@ -228,6 +238,17 @@ class PrepareIobAutosensGraphDataWorker(
             else actArrayPrediction.add(ScaledDataPoint(time, iob.activity, data.overviewData.actScale))
             data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, abs(iob.activity))
 
+            // the working muscle's share of it: the uptake the loop counts as insulin activity (ActivityEffortHistory),
+            // over the ISF the loop turns insulin back into glucose with, so it lands in the insulin's own U/h
+            val muscleSens = autosensData?.sens ?: profile.getIsfMgdl("PrepareIobAutosensGraphDataWorker")
+            val muscleUptake =
+                if (time <= now) activityEffortHistory.uptakeAt(time.toLong())
+                else effortForecastAt(time.toLong())
+            val muscle = if (muscleSens > 0.0) muscleUptake / muscleSens else 0.0
+            if (time <= now) muscleArrayHist.add(ScaledDataPoint(time, muscle, data.overviewData.actScale))
+            else muscleArrayPrediction.add(ScaledDataPoint(time, muscle, data.overviewData.actScale))
+            data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, muscle)
+
             // RATIO
             if (autosensData != null) {
                 ratioArray.add(ScaledDataPoint(time, 100.0 * (autosensData.autosensResult.ratio - 1), data.overviewData.ratioScale))
@@ -318,6 +339,20 @@ class PrepareIobAutosensGraphDataWorker(
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityColor)
             it.thickness = 3
         }
+        data.overviewData.activityMuscleSeries = FixedLineGraphSeries(Array(muscleArrayHist.size) { i -> muscleArrayHist[i] }).also {
+            it.isDrawBackground = false
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityMuscleColor)
+            it.thickness = 3
+        }
+        data.overviewData.activityMusclePredictionSeries =
+            FixedLineGraphSeries(Array(muscleArrayPrediction.size) { i -> muscleArrayPrediction[i] }).also {
+                it.setCustomPaint(Paint().also { paint ->
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 3f
+                    paint.pathEffect = DashPathEffect(floatArrayOf(4f, 4f), 0f)
+                    paint.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityMuscleColor)
+                })
+            }
         data.overviewData.activityPredictionSeries = FixedLineGraphSeries(Array(actArrayPrediction.size) { i -> actArrayPrediction[i] }).also {
             it.setCustomPaint(Paint().also { paint ->
                 paint.style = Paint.Style.STROKE
@@ -488,31 +523,62 @@ class PrepareIobAutosensGraphDataWorker(
             it.thickness = 8
         }
 
-        // ACTIVITY CURVE (AutoISF): the ratios the activity monitor had the loop apply, 1 where it applied none. Thick, the
-        // basal ratio, every 5 minutes up to now, from the loop's own record of it (ActivityMultiplierHistory, two days); over
-        // it the ISF ratio, which iobTH takes too, as each loop run recorded it (ActivityCurveHistory, two days, worked out
-        // from the stored step counts before the first run of the version that keeps it). Both are worked out again when a
-        // weight of the activity curve or its floor changes.
-        val activityBasalArray: MutableList<ScaledDataPoint> = ArrayList()
-        val activityIsfArray: MutableList<ScaledDataPoint> = ArrayList()
-        data.overviewData.maxActivityCurveValueFound = 1.0
+        // ACTIVITY CURVE (AutoISF), the Physical activity graph: the working muscle's uptake, mg/dL per hour. Thick, what
+        // the loop counted as insulin activity, every 5 minutes up to now (ActivityEffortHistory, two days, worked out from
+        // the stored step counts before this version's first run); under it, thin, what the muscle was taking up then,
+        // which runs a CGM lag ahead, so the gap between the lines is what the sensor had yet to show; and dashed from now
+        // on, what the loop expects if the activity carries on as it takes it to (ActivityCurve.effortForecast).
+        val effortArray: MutableList<ScaledDataPoint> = ArrayList()
+        val effortBloodArray: MutableList<ScaledDataPoint> = ArrayList()
+        val effortForecastArray: MutableList<ScaledDataPoint> = ArrayList()
+        data.overviewData.maxActivityEffortValueFound = 0.0
         val fiveMinutes = 5 * 60 * 1000L
-        val appliedUntil = min(endTime, dateUtil.now())
-        var appliedTime = fromTime / fiveMinutes * fiveMinutes
-        while (appliedTime <= appliedUntil) {
-            val basalRatio = activityMultiplierHistory.multiplierAt(appliedTime)
-            activityBasalArray.add(ScaledDataPoint(appliedTime, basalRatio, data.overviewData.activityCurveScale))
-            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, basalRatio)
+        val uptakeNow = min(endTime, dateUtil.now())
+        var uptakeTime = fromTime / fiveMinutes * fiveMinutes
+        while (uptakeTime <= uptakeNow) {
+            val counted = activityEffortHistory.uptakeAt(uptakeTime)
+            val inBlood = activityEffortHistory.inBloodAt(uptakeTime)
+            effortArray.add(ScaledDataPoint(uptakeTime, counted, data.overviewData.activityEffortScale))
+            effortBloodArray.add(ScaledDataPoint(uptakeTime, inBlood, data.overviewData.activityEffortScale))
+            data.overviewData.maxActivityEffortValueFound = max(data.overviewData.maxActivityEffortValueFound, max(counted, inBlood))
             // the last point at the end itself, so that the line reaches now
-            appliedTime = if (appliedTime < appliedUntil) min(appliedTime + fiveMinutes, appliedUntil) else appliedTime + 1
+            uptakeTime = if (uptakeTime < uptakeNow) min(uptakeTime + fiveMinutes, uptakeNow) else uptakeTime + 1
         }
-        activityCurveHistory.entries(fromTime, endTime).forEach {
-            activityIsfArray.add(ScaledDataPoint(it.time, it.isfRatio, data.overviewData.activityCurveScale))
-            data.overviewData.maxActivityCurveValueFound = max(data.overviewData.maxActivityCurveValueFound, it.isfRatio)
+        // the forecast a minute at a time, from now to the end of the graph
+        activityEffortHistory.forecast?.let { forecast ->
+            var ahead = max(forecast.time, uptakeNow)
+            while (ahead <= endTime) {
+                val expected = effortForecastAt(ahead)
+                effortForecastArray.add(ScaledDataPoint(ahead, expected, data.overviewData.activityEffortScale))
+                data.overviewData.maxActivityEffortValueFound = max(data.overviewData.maxActivityEffortValueFound, expected)
+                ahead += 60_000L
+            }
         }
-        data.overviewData.activityBasalSeries = LineGraphSeries(Array(activityBasalArray.size) { i -> activityBasalArray[i] }).also {
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityBasalColor)
+        data.overviewData.activityEffortSeries = LineGraphSeries(Array(effortArray.size) { i -> effortArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityEffortColor)
             it.thickness = 6
+        }
+        data.overviewData.activityEffortBloodSeries = LineGraphSeries(Array(effortBloodArray.size) { i -> effortBloodArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityEffortBloodColor)
+            it.thickness = 2
+        }
+        data.overviewData.activityEffortForecastSeries =
+            LineGraphSeries(Array(effortForecastArray.size) { i -> effortForecastArray[i] }).also {
+                it.setCustomPaint(Paint().also { paint ->
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 4f
+                    paint.pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    paint.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityEffortColor)
+                })
+            }
+        // and the recovery ratio the basal rate, the ISF and iobTH all take, as each loop run recorded it
+        // (ActivityCurveHistory, two days), drawn among the other ISF factors; 1 where the monitor applied none, and above
+        // 1 for inactivity. Worked out again when a weight of the activity curve or the CGM lag changes.
+        val activityIsfArray: MutableList<ScaledDataPoint> = ArrayList()
+        data.overviewData.maxActivityIsfValueFound = 1.0
+        activityCurveHistory.entries(fromTime, endTime).forEach {
+            activityIsfArray.add(ScaledDataPoint(it.time, it.isfRatio, data.overviewData.activityIsfScale))
+            data.overviewData.maxActivityIsfValueFound = max(data.overviewData.maxActivityIsfValueFound, it.isfRatio)
         }
         data.overviewData.activityIsfSeries = LineGraphSeries(Array(activityIsfArray.size) { i -> activityIsfArray[i] }).also {
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityIsfColor)

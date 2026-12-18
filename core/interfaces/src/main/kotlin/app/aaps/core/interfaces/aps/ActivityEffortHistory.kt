@@ -19,11 +19,31 @@ interface ActivityEffortHistory {
         const val HOLD_MS = 10 * 60 * 1000L
     }
 
-    /** At [time]: [uptake], mg/dL per hour, 0 where the loop counted none. */
-    data class Entry(val time: Long, val uptake: Double)
+    /**
+     * At [time]: [uptake], the uptake the loop counted, as the CGM shows it, and [inBlood], what the muscle was taking up
+     * then, which runs a CGM lag ahead of it; both mg/dL per hour, 0 where the loop counted none. The Physical activity
+     * graph draws the two, and the gap between them is the lag's own content.
+     */
+    data class Entry(val time: Long, val uptake: Double, val inBlood: Double = uptake)
+
+    /**
+     * The uptake the loop expects from [time] on if the activity carries on as the loop takes it to, mg/dL per hour, one
+     * entry a minute from [time] (ActivityCurve.effortForecast). The latest loop run's, for the Physical activity graph to
+     * draw ahead of now; null where the loop counts none. Not stored: it is replaced on every run.
+     */
+    data class Forecast(val time: Long, val uptake: DoubleArray) {
+
+        override fun equals(other: Any?) = this === other ||
+            (other is Forecast && time == other.time && uptake.contentEquals(other.uptake))
+
+        override fun hashCode() = 31 * time.hashCode() + uptake.contentHashCode()
+    }
+
+    /** See [Forecast]: the latest loop run's, or null. */
+    var forecast: Forecast?
 
     /** Records the loop run at [time], see [Entry]. One older than the last recorded is left out. */
-    fun record(time: Long, uptake: Double)
+    fun record(time: Long, uptake: Double, inBlood: Double)
 
     /**
      * Adds [entries], oldest first, for the time before the first entry recorded: those from then on are left out, so
@@ -42,7 +62,10 @@ interface ActivityEffortHistory {
 
     /**
      * The uptake in force at [time], mg/dL per hour: the last entry at or before it, if it is at most [HOLD_MS] older;
-     * 0 otherwise.
+     * 0 otherwise. This is what the loop counted, as the CGM shows it, which the deviations take off.
      */
     fun uptakeAt(time: Long): Double
+
+    /** As [uptakeAt], for what the muscle was taking up then ([Entry.inBlood]). */
+    fun inBloodAt(time: Long): Double
 }

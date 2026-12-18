@@ -74,6 +74,8 @@ class OverviewDataImpl @Inject constructor(
         maxIAValue = 0.0
         activitySeries = FixedLineGraphSeries<ScaledDataPoint>()
         activityPredictionSeries = FixedLineGraphSeries<ScaledDataPoint>()
+        activityMuscleSeries = FixedLineGraphSeries<ScaledDataPoint>()
+        activityMusclePredictionSeries = FixedLineGraphSeries<ScaledDataPoint>()
         maxBgParabolaValue = 280.0
         bgParabolaSeries = FixedLineGraphSeries<ScaledDataPoint>()
         bgParabolaPredictionSeries = FixedLineGraphSeries<ScaledDataPoint>()
@@ -124,8 +126,11 @@ class OverviewDataImpl @Inject constructor(
         maxFinalIsfValueFound = 1.5
         minFinalIsfValueFound = 0.5
         finalIsfSeries = LineGraphSeries<ScaledDataPoint>()
-        maxActivityCurveValueFound = 1.0
-        activityBasalSeries = LineGraphSeries<ScaledDataPoint>()
+        maxActivityEffortValueFound = 0.0
+        activityEffortSeries = LineGraphSeries<ScaledDataPoint>()
+        activityEffortBloodSeries = LineGraphSeries<ScaledDataPoint>()
+        activityEffortForecastSeries = LineGraphSeries<ScaledDataPoint>()
+        maxActivityIsfValueFound = 1.0
         activityIsfSeries = LineGraphSeries<ScaledDataPoint>()
 
         maxIobThValueFound = 0.0
@@ -233,6 +238,8 @@ class OverviewDataImpl @Inject constructor(
     override val actScale = Scale()
     override var activitySeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
     override var activityPredictionSeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
+    override var activityMuscleSeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
+    override var activityMusclePredictionSeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
 
     override var maxBgParabolaValue = 0.0
     override val bgParabolaScale = Scale()
@@ -310,9 +317,13 @@ class OverviewDataImpl @Inject constructor(
     override val finalIsfScale = Scale()
     override var finalIsfSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
 
-    override var maxActivityCurveValueFound = 1.0
-    override val activityCurveScale = Scale()
-    override var activityBasalSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var maxActivityEffortValueFound = 0.0
+    override val activityEffortScale = Scale()
+    override var activityEffortSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var activityEffortBloodSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var activityEffortForecastSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var maxActivityIsfValueFound = 1.0
+    override val activityIsfScale = Scale()
     override var activityIsfSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
 
     override var maxVarSensValueFound = 200.0

@@ -515,6 +515,10 @@ internal object ActivityCurve {
     fun appliedEffort(state: State, otherwise: Double?, settings: Settings): Double =
         if (otherwise == null) 0.0 else effortSeen(state, settings.fastWeight)
 
+    /** As [appliedEffort], for what the muscle was taking up then ([effortUptake]), which the graph draws beside it. */
+    fun appliedInBlood(state: State, otherwise: Double?, settings: Settings): Double =
+        if (otherwise == null) 0.0 else effortUptake(state, settings.fastWeight)
+
     /** The curve's settings: the effort (fast) weight, 0 to 2, and the recovery (late) weight, 0 to 5. */
     data class Settings(val fastWeight: Double, val lateWeight: Double) {
 

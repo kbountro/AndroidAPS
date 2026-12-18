@@ -242,8 +242,10 @@
         <item name="duraIsfColor">@color/duraIsfColor</item>
         <item name="finalIsfColor">@color/finalIsfColor</item>
         <item name="iobThColor">@color/iobThColor</item>
-        <item name="activityBasalColor">@color/activityBasalColor</item>
+        <item name="activityEffortColor">@color/activityEffortColor</item>
+        <item name="activityEffortBloodColor">@color/activityEffortBloodColor</item>
         <item name="activityIsfColor">@color/activityIsfColor</item>
+        <item name="activityMuscleColor">@color/activityMuscleColor</item>
         <!---Popupmenu TextColor -->
         <item name="menuTextColor">@color/black</item>
         <item name="menuTextColorInverse">@color/white</item>
