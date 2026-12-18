@@ -48,7 +48,7 @@ given nor when the depot's rate is re-evaluated. Nor does a dose ever lower it: 
 more leaves the depot at every later moment than without it (8U, then 4U a quarter of an hour later,
 never gives less activity than the 8U alone; Python replica of the engine).
 
-Profile basal (the true baseline, evaluated as if nothing else was happening) is tracked independently as usual, with a profile switch's percentage only while it is in force (see [Profile percentages and the profile baseline](#profile-percentages-and-the-profile-baseline)), following the same mechanism among its own doses only: each minute of profile basal interacts with the rest of the profile basal by the dose interaction value (see below), never with delivered insulin, so with no temp basal, no change of percentage and no other insulin running it evolves identically to delivered basal, and it is the same every day for the same profile. The IOB the loop uses (bolus IOB + net basal IOB) is total IOB minus profile basal IOB, where total IOB is all insulin on board at the site (boluses, SMBs, extended boluses and delivered basal), computed every minute as above. Above a dose interaction of 0, boluses, SMBs and extended boluses that take the depot above 5U also slow the delivered basal; the basal they hold back is part of total IOB, and AAPS shows it under net basal IOB even with no temp running. The zero-temp IOB used for the zero-temp prediction is the same difference from a run with delivered basal stopped one minute from now, IOB and activity both.
+Profile basal (the true baseline, evaluated as if nothing else was happening) is tracked independently as usual, without a profile switch's percentage, in force or not (see [Profile percentages and the profile baseline](#profile-percentages-and-the-profile-baseline)), following the same mechanism among its own doses only: each minute of profile basal interacts with the rest of the profile basal by the dose interaction value (see below), never with delivered insulin, so with no temp basal, no change of percentage and no other insulin running it evolves identically to delivered basal, and it is the same every day for the same profile. The IOB the loop uses (bolus IOB + net basal IOB) is total IOB minus profile basal IOB, where total IOB is all insulin on board at the site (boluses, SMBs, extended boluses and delivered basal), computed every minute as above. Above a dose interaction of 0, boluses, SMBs and extended boluses that take the depot above 5U also slow the delivered basal; the basal they hold back is part of total IOB, and AAPS shows it under net basal IOB even with no temp running. The zero-temp IOB used for the zero-temp prediction is the same difference from a run with delivered basal stopped one minute from now, IOB and activity both.
 
 ## Absorption rates and the fit
 
@@ -449,21 +449,25 @@ subtracts so that it ends at 0 there.
 
 ## Profile percentages and the profile baseline
 
-A profile switch's percentage counts in the profile baseline only while it is in force: at the time the
-IOB is for, or now for the forecast's minutes ahead. Over its whole run the baseline is then the switch's
-rate, as the pump delivers it, so the insulin the percentage adds or withholds is not insulin on board,
-neither in the IOB nor in the minutes ahead, and the loop works from the switch's rate as its basal. Once
-another percentage is in force, the minutes of the ended one count at the profile's own rate, without
-its percentage, exactly as a temp basal at its rate on the plain profile: the insulin a switch above 100%
-added and is still on board is IOB, and the insulin a switch below 100% withheld is negative IOB, which
-the loop then makes up. On a 1 U/h profile, 150% for 2 hours adds 1 U: none of it is IOB while the switch
-runs, 0.65 U of it is when the switch ends, and 0.31 U an hour later (settled site, CGM lag 8 minutes).
-Stock AAPS counts basal against the rate times the percentage in force at the time, so a switch's extra
-insulin never shows as IOB, not even after it has ended while that insulin is still acting. A
-percentage's run is the stretch of minutes up to that time with the same percentage, so setting the same
-percentage again continues it. A switch to another profile, and a profile switch's time shift, set the
-baseline as before: only the percentage is left out, once it has ended. This acts in the Lyumjev Compartment Model
-only; the stock calculator used by the other insulin models is unchanged.
+The profile baseline is the profile's own rate, never the profile switch percentage's, whether or not a
+percentage is in force. A switch's rate already holds its percentage, so the percentage is divided back
+out, and the switch then counts exactly as a temp basal at that rate on the plain profile: the insulin a
+switch above 100% adds is insulin on board as it goes in, and the insulin a switch below 100% withholds is
+negative insulin on board, which the loop makes up. The forecast's minutes ahead count it the same way,
+since the pump goes on delivering the switch's rate. On a 1 U/h profile, 150% for 2 hours adds 1 U: it
+shows as insulin on board as it is given, 0.65 U of it is left when the switch ends, and 0.31 U an hour
+later (settled site, CGM lag 8 minutes). Stock AAPS counts basal against the rate times the percentage in
+force at the time, so a switch's extra insulin never shows as IOB, not even after it has ended while that
+insulin is still acting. A switch to another profile, and a profile switch's time shift, set the baseline
+as before: only the percentage is left out.
+
+What follows from this is worth knowing before raising a percentage: while the switch runs, the loop sees
+the extra insulin on board and doses less against it, so a boost partly works against itself, and a cut
+partly makes itself up. The alternative, counting the percentage in the baseline while it is in force, was
+tried (and is what stock AAPS does always): it delivers the boost as asked, but the loop is then blind to
+the extra insulin until the switch ends, when it appears in one step. The baseline being the body's own
+need rather than what the pump was told to give is the choice made here. This acts in the Lyumjev
+Compartment Model only; the stock calculator used by the other insulin models is unchanged.
 
 ## Sick days
 
@@ -504,9 +508,11 @@ on a pump set to skip neutral temps (Medtronic's setting), while a sick day runs
 effort part takes up the same glucose, and is worth more insulin while a sick day divides the ISF, as a
 profile switch percentage has it.
 
-The Lyumjev Compartment Model counts the factor in the profile baseline as it counts a profile switch
-percentage: while the sick day runs, the extra basal the loop gives for it is not insulin on board, and
-once it has been switched off, the insulin it added and is still on board is. A new percentage set while
+The Lyumjev Compartment Model counts the factor in the profile baseline while the sick day runs, which a
+profile switch percentage is not: a sick day is a statement that the body's own need has changed, so it
+moves the baseline, while a percentage is insulin given on top of an unchanged need. So the extra basal
+the loop gives for a sick day is not insulin on board, and once it has been switched off, the insulin it
+added and is still on board is. A new percentage set while
 the sick day runs starts a sick day at it that follows the one before, and the two make one sick period,
 over which the factor in force counts: changing the percentage does not turn what was given before into
 insulin on board. Raised, the earlier hours fall short of the new need and show as negative insulin on

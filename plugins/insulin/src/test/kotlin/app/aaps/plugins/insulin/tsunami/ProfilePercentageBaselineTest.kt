@@ -184,58 +184,55 @@ class ProfilePercentageBaselineTest {
     }
 
     @Test
-    fun aBoostIsNotIobWhileItRunsAndItsExtraIsOnceItHasEnded() {
+    fun aBoostCountsAsATempBasalAtItsRateWhileItRunsAndAfter() {
         val boost = run(switchTo(150))
         val temp = run({ 100 }, tempOverTheSwitch(1.5))
-        for (i in 0..47) assertNoNetBasal(boost[i])
-        for (i in 48..120) assertSameResults(boost[i], temp[i])
-        // The README's figures: of the 1 U the switch added, 0.65 U is on board when it ends and 0.31 U an hour later.
+        // the baseline never holds the percentage, so the switch is that temp basal at every point in time
+        for (i in boost.indices) assertSameResults(boost[i], temp[i])
+        // the insulin it adds is on board as it goes in, and of the 1 U it added, 0.65 U is left when it ends
+        assertThat(boost[36].basalNetTotal.iob).isGreaterThan(0.0)
         assertThat(boost[48].basalNetTotal.iob).isWithin(0.005).of(0.65)
         assertThat(boost[60].basalNetTotal.iob).isWithin(0.005).of(0.31)
     }
 
     @Test
-    fun aCutIsNotIobWhileItRunsAndWhatItWithheldIsNegativeIobOnceItHasEnded() {
+    fun aCutCountsAsATempBasalAtItsRateWhileItRunsAndAfter() {
         val cut = run(switchTo(50))
         val temp = run({ 100 }, tempOverTheSwitch(0.5))
-        for (i in 0..47) assertNoNetBasal(cut[i])
-        for (i in 48..120) assertSameResults(cut[i], temp[i])
+        for (i in cut.indices) assertSameResults(cut[i], temp[i])
+        assertThat(cut[36].basalNetTotal.iob).isLessThan(0.0)
         assertThat(cut[48].basalNetTotal.iob).isWithin(0.005).of(-0.65)
     }
 
     @Test
-    fun theForecastDoesNotCountThePercentageInForce() {
-        // Now is an hour into a 150% switch with no end set: neither the insulin it added so far nor the insulin it
-        // will add in the next 2 hours is insulin on board.
+    fun theForecastCountsThePercentageInForce() {
+        // Now is an hour into a 150% switch with no end set: the insulin it has added is on board, and the minutes
+        // ahead add more, since the pump goes on delivering the switch's rate.
         val now = switchStart + hour
-        run({ time -> if (time >= switchStart) 150 else 100 }, now = now, times = (-12..24).map { now + it * 5 * minute })
-            .forEach { assertNoNetBasal(it) }
+        val ahead = run({ time -> if (time >= switchStart) 150 else 100 }, now = now, times = (-12..24).map { now + it * 5 * minute })
+        assertNoNetBasal(ahead[0])                                       // the minute the switch starts
+        assertThat(ahead[12].basalNetTotal.iob).isGreaterThan(0.0)        // an hour in
+        assertThat(ahead[36].basalNetTotal.iob).isGreaterThan(ahead[12].basalNetTotal.iob)  // and 2 hours ahead
     }
 
     @Test
-    fun aPercentageHasEndedOnceAnotherIsInForce() {
-        // 150% from 2 to 4 hours, then 130% with no end: from 4 hours on, the 150% counts as a temp basal at its rate,
-        // the 130% in force not at all.
+    fun oneProfilePercentageAfterAnotherEachCountsAtItsOwnRate() {
+        // 150% from 2 to 4 hours, then 130% with no end: each counts as a temp basal at its rate throughout, so the
+        // first two hours match that temp basal and the hours after hold the 130% as well.
         val switches = run({ time -> if (time < switchStart) 100 else if (time < switchEnd) 150 else 130 })
         val temp = run({ 100 }, tempOverTheSwitch(1.5))
-        for (i in 0..47) assertNoNetBasal(switches[i])
-        for (i in 48..120) {
-            assertSame(switches[i].basalNetTotal, temp[i].basalNetTotal)
-            assertSame(switches[i].basalNetAutoTotal, temp[i].basalNetAutoTotal)
-        }
+        for (i in 0..47) assertSameResults(switches[i], temp[i])
+        for (i in 49..120) assertThat(switches[i].basalNetTotal.iob).isGreaterThan(temp[i].basalNetTotal.iob)
     }
 
     @Test
     fun theActivityMultiplierAppliesToTheBaselineBothWays() {
         // The activity monitor had the loop multiply the basal by 0.8 over the 150% switch, and the pump delivered the
-        // switch's 1.5 U/h. While the switch is in force the baseline is 1.5 x 0.8 = 1.2 U/h: 0.3 U/h on board, 0.6 of
-        // what a temp basal of 1.5 U/h on the 100% profile leaves. Once it has ended, the baseline is 1 x 0.8 U/h, as
-        // with that temp basal under the same multiplier.
+        // switch's 1.5 U/h. The baseline is the profile's own rate times the multiplier, 1 x 0.8 U/h, in force and
+        // after, as with that temp basal under the same multiplier.
         val boost = run(switchTo(150), multiplier = 0.8)
-        val temp = run({ 100 }, tempOverTheSwitch(1.5))
-        for (i in 25..47) assertThat(boost[i].basalNetTotal.iob).isWithin(1e-9).of(0.6 * temp[i].basalNetTotal.iob)
         val tempUnderTheMultiplier = run({ 100 }, tempOverTheSwitch(1.5), multiplier = 0.8)
-        for (i in 48..120) assertSameResults(boost[i], tempUnderTheMultiplier[i])
+        for (i in boost.indices) assertSameResults(boost[i], tempUnderTheMultiplier[i])
         for (result in boost) assertSame(result.basalNetAutoTotal, result.basalNetTotal)
     }
 
@@ -244,29 +241,27 @@ class ProfilePercentageBaselineTest {
 
     @Test
     fun aSickDayCountsInTheBaselineWhileItRunsAndItsExtraIsIobOnceItHasEnded() {
-        // The loop gives the sick day's 1.3 U/h as a temp basal on the 100% profile. While it runs that is the baseline,
-        // as for a 130% profile switch the pump delivers: no net basal insulin on board.
+        // The loop gives the sick day's 1.3 U/h as a temp basal on the 100% profile. While it runs that is the baseline:
+        // no net basal insulin on board. A profile switch percentage no longer works this way -- it counts in the
+        // baseline never, the sick day's factor while it runs.
         val sick = run({ 100 }, tempOverTheSwitch(1.3), sickDays = sickOverTheSwitch)
-        val boost = run(switchTo(130))
-        for (i in 24..47) {
-            assertNoNetBasal(sick[i])
-            assertSameResults(sick[i], boost[i])
-        }
+        for (i in 24..47) assertNoNetBasal(sick[i])
         // Once it has ended, the minutes it ran count at the profile's own rate: the extra it gave and is still on board
-        // is insulin on board, as from that temp basal without a sick day, and as once the switch has ended.
+        // is insulin on board, as from that temp basal without a sick day.
         val temp = run({ 100 }, tempOverTheSwitch(1.3))
-        for (i in 48..120) {
-            assertSameResults(sick[i], temp[i])
-            assertSameResults(sick[i], boost[i])
-        }
+        for (i in 48..120) assertSameResults(sick[i], temp[i])
         assertThat(sick[60].basalNetTotal.iob).isGreaterThan(0.0)
     }
 
     @Test
     fun aProfileSwitchPercentageGoesOnTopOfASickDay() {
-        // An 80% switch while the 130% sick day runs: the loop gives 0.8 x 1.3 = 1.04 U/h, the baseline then
+        // An 80% switch while the 130% sick day runs: the loop gives 0.8 x 1.3 = 1.04 U/h and the baseline is the sick
+        // day's 1.3 U/h, since the switch's percentage never counts in it. What the switch withholds is negative insulin
+        // on board, as a temp basal of 1.04 U/h under the sick day would be.
         val both = run(switchTo(80), tempOverTheSwitch(1.04), sickDays = sickOverTheSwitch)
-        for (i in 24..47) assertNoNetBasal(both[i])
+        val temp = run({ 100 }, tempOverTheSwitch(1.04), sickDays = sickOverTheSwitch)
+        for (i in both.indices) assertSameResults(both[i], temp[i])
+        for (i in 25..47) assertThat(both[i].basalNetTotal.iob).isLessThan(0.0)
     }
 
     @Test
@@ -281,10 +276,10 @@ class ProfilePercentageBaselineTest {
             TB(timestamp = oneHour, type = TB.Type.NORMAL, isAbsolute = true, rate = 1.5, duration = hour)
         )
         val sick = run({ 100 }, temps, sickDays = days)
-        val at130 = run(switchTo(130), temps)
-        val at150 = run(switchTo(150), temps)
-        for (i in 24..35) assertSameResults(sick[i], at130[i])
-        for (i in 36..47) assertSameResults(sick[i], at150[i])
+        // while the 130% runs, what the loop gave matches the baseline: no net basal
+        for (i in 24..35) assertNoNetBasal(sick[i])
+        // at 150%, the hour at 130% is measured against 1.5 U/h as well, so what it gave then falls short
+        for (i in 36..47) assertThat(sick[i].basalNetTotal.iob).isLessThan(0.0)
         assertThat(sick[40].basalNetTotal.iob).isLessThan(0.0)
     }
 
@@ -322,6 +317,7 @@ class ProfilePercentageBaselineTest {
             override fun record(time: Long, multiplier: Double) {}
             override fun multiplierAt(time: Long): Double = if (time in switchStart until switchEnd) recorded else 1.0
             override fun replace(runs: List<Pair<Long, Double>>) {}
+            override fun addEarlier(runs: List<Pair<Long, Double>>) {}
         }
         val historyChanged = PublishSubject.create<EventNewHistoryData>()
         val engine = engine({ 100 }, emptyList(), multipliers, historyChanged, start + 10 * hour)
