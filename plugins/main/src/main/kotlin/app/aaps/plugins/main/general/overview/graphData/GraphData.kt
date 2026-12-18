@@ -131,7 +131,14 @@ class GraphData @Inject constructor(
         addSeries(overviewData.therapyEventSeries as PointsWithLabelGraphSeries<DataPointWithLabelInterface>)
     }
 
+    /**
+     * The insulin activity as AAPS has always drawn it, untouched, and under it the whole of what the loop acts on: the
+     * same activity with the working muscle's uptake counted as insulin as well (the activity curve's effort part over the
+     * profile's own ISF). The gap between the two lines is the muscle's share.
+     */
     fun addActivity(scale: Double) {
+        addSeries(overviewData.activityTotalSeries as FixedLineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityTotalPredictionSeries as FixedLineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activitySeries as FixedLineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityPredictionSeries as FixedLineGraphSeries<ScaledDataPoint>)
         overviewData.actScale.multiplier = maxY * scale / overviewData.maxIAValue
@@ -415,12 +422,10 @@ class GraphData @Inject constructor(
     }
 
     /**
-     * Glucose leaving the blood, mg/dL per hour, split into what takes it. The working muscle (the AutoISF activity
-     * curve's effort part): thick, the uptake the loop counted as insulin activity; thin under it, what the muscle was
-     * taking up then, a CGM lag ahead of it; dashed from now on, what the loop expects if the activity carries on. And the
-     * insulin's own, in the insulin activity's colour: its activity times the ISF of the time, solid up to now and dashed
-     * ahead, so the two can be read against each other -- their sum is what the BGI line shows. From 0 to a tenth above the
-     * highest of them, at least 10 so that a quiet day does not magnify the pools' last traces.
+     * The AutoISF activity curve's effort part, mg/dL per hour: thick, the uptake the loop counted as insulin activity;
+     * thin under it, what the muscle was taking up then, a CGM lag ahead of it; dashed from now on, what the loop expects
+     * if the activity carries on. From 0 to a tenth above the highest of them, at least 10 so that a quiet day does not
+     * magnify its last traces.
      */
     fun addActivityEffort(useForScale: Boolean, scale: Double) {
         val top = max(10.0, overviewData.maxActivityEffortValueFound * 1.1)
@@ -433,8 +438,6 @@ class GraphData @Inject constructor(
         addSeries(overviewData.activityEffortBloodSeries as LineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityEffortSeries as LineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityEffortForecastSeries as LineGraphSeries<ScaledDataPoint>)
-        addSeries(overviewData.activityEffortInsulinSeries as LineGraphSeries<ScaledDataPoint>)
-        addSeries(overviewData.activityEffortInsulinPredictionSeries as LineGraphSeries<ScaledDataPoint>)
     }
 
     /**

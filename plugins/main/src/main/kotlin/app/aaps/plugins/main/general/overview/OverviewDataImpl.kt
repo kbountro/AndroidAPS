@@ -74,6 +74,8 @@ class OverviewDataImpl @Inject constructor(
         maxIAValue = 0.0
         activitySeries = FixedLineGraphSeries<ScaledDataPoint>()
         activityPredictionSeries = FixedLineGraphSeries<ScaledDataPoint>()
+        activityTotalSeries = FixedLineGraphSeries<ScaledDataPoint>()
+        activityTotalPredictionSeries = FixedLineGraphSeries<ScaledDataPoint>()
         maxBgParabolaValue = 280.0
         bgParabolaSeries = FixedLineGraphSeries<ScaledDataPoint>()
         bgParabolaPredictionSeries = FixedLineGraphSeries<ScaledDataPoint>()
@@ -128,8 +130,6 @@ class OverviewDataImpl @Inject constructor(
         activityEffortSeries = LineGraphSeries<ScaledDataPoint>()
         activityEffortBloodSeries = LineGraphSeries<ScaledDataPoint>()
         activityEffortForecastSeries = LineGraphSeries<ScaledDataPoint>()
-        activityEffortInsulinSeries = LineGraphSeries<ScaledDataPoint>()
-        activityEffortInsulinPredictionSeries = LineGraphSeries<ScaledDataPoint>()
         maxActivityIsfValueFound = 1.0
         activityIsfSeries = LineGraphSeries<ScaledDataPoint>()
 
@@ -238,6 +238,8 @@ class OverviewDataImpl @Inject constructor(
     override val actScale = Scale()
     override var activitySeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
     override var activityPredictionSeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
+    override var activityTotalSeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
+    override var activityTotalPredictionSeries: SeriesData = FixedLineGraphSeries<ScaledDataPoint>()
 
     override var maxBgParabolaValue = 0.0
     override val bgParabolaScale = Scale()
@@ -320,8 +322,6 @@ class OverviewDataImpl @Inject constructor(
     override var activityEffortSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
     override var activityEffortBloodSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
     override var activityEffortForecastSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
-    override var activityEffortInsulinSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
-    override var activityEffortInsulinPredictionSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
     override var maxActivityIsfValueFound = 1.0
     override val activityIsfScale = Scale()
     override var activityIsfSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()

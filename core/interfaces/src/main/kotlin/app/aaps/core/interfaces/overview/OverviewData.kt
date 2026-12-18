@@ -67,6 +67,10 @@ interface OverviewData {
     var activitySeries: SeriesData
     var activityPredictionSeries: SeriesData
 
+    // the same with the working muscle's uptake counted as insulin too: the whole of what the loop acts on, U a minute
+    var activityTotalSeries: SeriesData
+    var activityTotalPredictionSeries: SeriesData
+
     var maxBgParabolaValue: Double
     val bgParabolaScale: Scale
     var bgParabolaSeries: SeriesData
@@ -155,8 +159,6 @@ interface OverviewData {
     var activityEffortSeries: SeriesData
     var activityEffortBloodSeries: SeriesData
     var activityEffortForecastSeries: SeriesData
-    var activityEffortInsulinSeries: SeriesData
-    var activityEffortInsulinPredictionSeries: SeriesData
     var maxActivityIsfValueFound: Double
     val activityIsfScale: Scale
     var activityIsfSeries: SeriesData

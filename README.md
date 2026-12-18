@@ -750,9 +750,8 @@ an hour five minutes after and is nearly gone half an hour after. Steps never ra
 jog, which lowers glucose, and a hard run. While the liver makes up for some of the uptake, the loop's
 log says how much.
 
-The home screen shows the curve's two parts in two places, each in the unit that part is measured in. The
-insulin's own "Activity" graph is left as it is, in U a minute; the Physical activity graph draws the
-insulin's effect in glucose instead, beside the muscle's, so that the two can be read against each other.
+The home screen shows the curve's two parts in two places, each in the unit that part is measured in, and
+the main chart's "Activity" graph gains a second line.
 
 The graph menu's **"Physical activity"** graph (AutoISF, on the phone that loops; named apart from the
 insulin's "Activity") draws the effort part, in mg/dL an hour: thick and orange, the uptake the loop
@@ -763,13 +762,18 @@ takes it to, a minute at a time. The label names the two measured lines, "counte
 their colours. The axis starts at 0 and reaches a tenth above the highest of them, at least 10 mg/dL an
 hour so that a quiet day does not magnify the pools' last traces.
 
-Beside them, in the insulin activity's own colour, is the insulin's glucose removal: its activity, U a
-minute, times the ISF of the time, which puts it in the same mg/dL an hour, solid up to now and dashed
-ahead. So the graph is glucose leaving the blood, split into what takes it, and the two can be read
-against each other: at the default weights a brisk walk's 58 mg/dL an hour sits beside what an hour's
-basal removes at the same ISF, while a correction bolus at its peak dwarfs both. Their sum is what the BGI
-line shows, which counts the muscle's uptake as well (ahead of now it counts the uptake the loop expects,
-as the loop's own predictions hold it), and the deviations beside it are then what neither explains.
+The **"Activity"** graph on the main chart keeps the insulin activity AAPS has always drawn, untouched, and
+gains one line under it: the whole of what the loop acts on, the same activity with the working muscle's
+uptake counted as insulin too, in the same U a minute, solid up to now and dashed ahead. The gap between
+the two lines is the muscle's share. The uptake is turned into insulin with the profile's own ISF for that
+time of day, never with the loop's variable sensitivity: AutoISF moves that one as a dosing lever rather
+than as a measure of how much glucose a unit really moves, so it would make the line wander with a
+heuristic. The loop's own arithmetic still uses determine_basal's `sens`, since dividing on the way in and
+multiplying on the way out is what makes the glucose arrive intact there, whatever that ISF is; the graph
+has nothing to cancel against, so it takes the calibrated one. The BGI line counts the muscle's uptake as
+well, in glucose throughout, so no ISF enters that part (ahead of now it counts the uptake the loop
+expects, as the loop's own predictions hold it); its insulin part is AAPS's own and still takes the loop's
+ISF.
 
 The recovery part is a sensitivity multiplier, so it is drawn with the other ones: **"Activity ISF"** in
 the graph menu takes the same scale as AutoISF's own ISF factors, centred on 1. It is one line, the

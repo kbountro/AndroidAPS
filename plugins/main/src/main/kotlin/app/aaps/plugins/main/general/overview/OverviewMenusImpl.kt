@@ -136,14 +136,12 @@ class OverviewMenusImpl @Inject constructor(
         for (type in CharTypeData.entries)
             if (isActiveCharTypeData(graph,type.ordinal) && type.secondary) {
                 when (type) {
-                    // the Physical activity graph names its lines, each in its colour: the uptake the loop counted, what
-                    // the muscle was taking up then, and the insulin's own glucose removal beside them
+                    // the Physical activity graph names its two measured lines, each in its colour: the uptake the loop
+                    // counted and what the muscle was taking up then
                     CharTypeData.ACT_CURVE -> {
                         appendColoured(rh.gs(R.string.activity_curve_counted), app.aaps.core.ui.R.attr.activityEffortColor)
                         r.append(" ")
                         appendColoured(rh.gs(R.string.activity_curve_blood), app.aaps.core.ui.R.attr.activityEffortBloodColor)
-                        r.append(" ")
-                        appendColoured(rh.gs(R.string.activity_curve_insulin), app.aaps.core.ui.R.attr.activityColor)
                     }
                     // drawn in several colours (deviations by their kind, the slope up and down): no one colour names them
                     CharTypeData.DEV, CharTypeData.DEVSLOPE -> r.append(rh.gs(type.shortnameId))
