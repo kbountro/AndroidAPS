@@ -144,8 +144,6 @@ class PrepareIobAutosensGraphDataWorker(
 
         val actArrayHist: MutableList<ScaledDataPoint> = ArrayList()
         val actArrayPrediction: MutableList<ScaledDataPoint> = ArrayList()
-        val muscleArrayHist: MutableList<ScaledDataPoint> = ArrayList()
-        val muscleArrayPrediction: MutableList<ScaledDataPoint> = ArrayList()
         val now = dateUtil.now().toDouble()
         data.overviewData.maxIAValue = 0.0
 
@@ -238,18 +236,6 @@ class PrepareIobAutosensGraphDataWorker(
             else actArrayPrediction.add(ScaledDataPoint(time, iob.activity, data.overviewData.actScale))
             data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, abs(iob.activity))
 
-            // the working muscle's share of it: the uptake the loop counts as insulin activity (ActivityEffortHistory),
-            // mg/dL per hour, over 60 and over the ISF the loop turns insulin back into glucose with, so it lands in the
-            // insulin activity's own unit, U per minute (EffortAccounting.withEffort adds it to the loop's array the same way)
-            val muscleSens = autosensData?.sens ?: profile.getIsfMgdl("PrepareIobAutosensGraphDataWorker")
-            val muscleUptake =
-                if (time <= now) activityEffortHistory.uptakeAt(time.toLong())
-                else effortForecastAt(time.toLong())
-            val muscle = if (muscleSens > 0.0) muscleUptake / 60.0 / muscleSens else 0.0
-            if (time <= now) muscleArrayHist.add(ScaledDataPoint(time, muscle, data.overviewData.actScale))
-            else muscleArrayPrediction.add(ScaledDataPoint(time, muscle, data.overviewData.actScale))
-            data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, muscle)
-
             // RATIO
             if (autosensData != null) {
                 ratioArray.add(ScaledDataPoint(time, 100.0 * (autosensData.autosensResult.ratio - 1), data.overviewData.ratioScale))
@@ -340,20 +326,6 @@ class PrepareIobAutosensGraphDataWorker(
             it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityColor)
             it.thickness = 3
         }
-        data.overviewData.activityMuscleSeries = FixedLineGraphSeries(Array(muscleArrayHist.size) { i -> muscleArrayHist[i] }).also {
-            it.isDrawBackground = false
-            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityMuscleColor)
-            it.thickness = 3
-        }
-        data.overviewData.activityMusclePredictionSeries =
-            FixedLineGraphSeries(Array(muscleArrayPrediction.size) { i -> muscleArrayPrediction[i] }).also {
-                it.setCustomPaint(Paint().also { paint ->
-                    paint.style = Paint.Style.STROKE
-                    paint.strokeWidth = 3f
-                    paint.pathEffect = DashPathEffect(floatArrayOf(4f, 4f), 0f)
-                    paint.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityMuscleColor)
-                })
-            }
         data.overviewData.activityPredictionSeries = FixedLineGraphSeries(Array(actArrayPrediction.size) { i -> actArrayPrediction[i] }).also {
             it.setCustomPaint(Paint().also { paint ->
                 paint.style = Paint.Style.STROKE

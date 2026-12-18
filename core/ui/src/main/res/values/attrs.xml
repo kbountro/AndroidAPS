@@ -202,7 +202,6 @@
     <attr name="activityEffortColor" format="reference|color"/>
     <attr name="activityEffortBloodColor" format="reference|color"/>
     <attr name="activityIsfColor" format="reference|color"/>
-    <attr name="activityMuscleColor" format="reference|color"/>
     <!-- Graph specific colors  -->
     <attr name="graphHorizontalLabelText" format="reference|color" />
     <attr name="graphVerticalLabelText" format="reference|color" />

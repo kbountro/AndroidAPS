@@ -131,16 +131,9 @@ class GraphData @Inject constructor(
         addSeries(overviewData.therapyEventSeries as PointsWithLabelGraphSeries<DataPointWithLabelInterface>)
     }
 
-    /**
-     * The insulin activity, and under it the working muscle's share of the activity the loop acts on (the activity curve's
-     * effort part counted as insulin activity, over the ISF of the time): the same U/h, so the same scale, and the two
-     * added up are what the loop is acting on.
-     */
     fun addActivity(scale: Double) {
         addSeries(overviewData.activitySeries as FixedLineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityPredictionSeries as FixedLineGraphSeries<ScaledDataPoint>)
-        addSeries(overviewData.activityMuscleSeries as FixedLineGraphSeries<ScaledDataPoint>)
-        addSeries(overviewData.activityMusclePredictionSeries as FixedLineGraphSeries<ScaledDataPoint>)
         overviewData.actScale.multiplier = maxY * scale / overviewData.maxIAValue
     }
 

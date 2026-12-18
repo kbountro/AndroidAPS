@@ -750,7 +750,9 @@ an hour five minutes after and is nearly gone half an hour after. Steps never ra
 jog, which lowers glucose, and a hard run. While the liver makes up for some of the uptake, the loop's
 log says how much.
 
-The home screen shows the curve's two parts in three places, each in the unit that part is measured in.
+The home screen shows the curve's two parts in two places, each in the unit that part is measured in. The
+insulin's own "Activity" graph is left alone: the uptake it counts is the Physical activity graph's thick
+line over the ISF of each moment, the same curve rescaled, so drawing it there would say nothing new.
 
 The graph menu's **"Physical activity"** graph (AutoISF, on the phone that loops; named apart from the
 insulin's "Activity") draws the effort part, in mg/dL an hour: thick and orange, the uptake the loop
@@ -765,14 +767,6 @@ The recovery part is a sensitivity multiplier, so it is drawn with the other one
 the graph menu takes the same scale as AutoISF's own ISF factors, centred on 1. It is one line, the
 recovery ratio the basal rate, the ISF and iobTH all take, 1 where the monitor applied none (a temp
 target sets the ratio instead, or the monitor is off) and above 1 for inactivity.
-
-The **"Activity"** graph (the insulin's own, on the main chart) gains a second line: the working muscle's
-share of the activity the loop is acting on. It is the counted uptake, mg/dL an hour, over 60 and over the
-ISF of the time, which lands in the insulin activity's own unit, U a minute -- the same conversion
-`EffortAccounting` makes when it adds the uptake to the loop's own array, so the line is what the loop
-counted. The insulin's line is unchanged, and the two added up are what the loop acts on. It is the same
-curve as the Physical activity graph's thick line rescaled, but the scale is the ISF of each moment, so
-the two shapes differ wherever the ISF moves.
 
 The uptake is kept from each loop run in the preferences for two days (`ActivityEffortHistory`, at most
 one entry per 5 minutes, a stretch of none as its first entry alone), and the recovery ratio beside it

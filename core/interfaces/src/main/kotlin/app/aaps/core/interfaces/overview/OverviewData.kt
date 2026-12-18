@@ -67,10 +67,6 @@ interface OverviewData {
     var activitySeries: SeriesData
     var activityPredictionSeries: SeriesData
 
-    // the working muscle's share of the insulin activity the loop acts on (the activity curve's effort part), U/h
-    var activityMuscleSeries: SeriesData
-    var activityMusclePredictionSeries: SeriesData
-
     var maxBgParabolaValue: Double
     val bgParabolaScale: Scale
     var bgParabolaSeries: SeriesData
