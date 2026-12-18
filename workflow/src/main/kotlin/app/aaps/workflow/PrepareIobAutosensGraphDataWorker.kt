@@ -239,12 +239,13 @@ class PrepareIobAutosensGraphDataWorker(
             data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, abs(iob.activity))
 
             // the working muscle's share of it: the uptake the loop counts as insulin activity (ActivityEffortHistory),
-            // over the ISF the loop turns insulin back into glucose with, so it lands in the insulin's own U/h
+            // mg/dL per hour, over 60 and over the ISF the loop turns insulin back into glucose with, so it lands in the
+            // insulin activity's own unit, U per minute (EffortAccounting.withEffort adds it to the loop's array the same way)
             val muscleSens = autosensData?.sens ?: profile.getIsfMgdl("PrepareIobAutosensGraphDataWorker")
             val muscleUptake =
                 if (time <= now) activityEffortHistory.uptakeAt(time.toLong())
                 else effortForecastAt(time.toLong())
-            val muscle = if (muscleSens > 0.0) muscleUptake / muscleSens else 0.0
+            val muscle = if (muscleSens > 0.0) muscleUptake / 60.0 / muscleSens else 0.0
             if (time <= now) muscleArrayHist.add(ScaledDataPoint(time, muscle, data.overviewData.actScale))
             else muscleArrayPrediction.add(ScaledDataPoint(time, muscle, data.overviewData.actScale))
             data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, muscle)
