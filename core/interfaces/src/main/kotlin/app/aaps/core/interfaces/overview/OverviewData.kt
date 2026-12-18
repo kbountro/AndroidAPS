@@ -155,6 +155,8 @@ interface OverviewData {
     var activityEffortSeries: SeriesData
     var activityEffortBloodSeries: SeriesData
     var activityEffortForecastSeries: SeriesData
+    var activityEffortInsulinSeries: SeriesData
+    var activityEffortInsulinPredictionSeries: SeriesData
     var maxActivityIsfValueFound: Double
     val activityIsfScale: Scale
     var activityIsfSeries: SeriesData

@@ -345,6 +345,7 @@
     <string name="activity_curve_shortname">PHYS ACT</string>
     <string name="activity_curve_counted">counted</string>
     <string name="activity_curve_blood">in blood</string>
+    <string name="activity_curve_insulin">insulin</string>
     <string name="overview_show_activity_isf">Activity ISF</string>
     <string name="activity_isf_shortname">ACT ISF</string>
     <string name="simple_mode_enabled">Simple mode enabled</string>

@@ -128,6 +128,8 @@ class OverviewDataImpl @Inject constructor(
         activityEffortSeries = LineGraphSeries<ScaledDataPoint>()
         activityEffortBloodSeries = LineGraphSeries<ScaledDataPoint>()
         activityEffortForecastSeries = LineGraphSeries<ScaledDataPoint>()
+        activityEffortInsulinSeries = LineGraphSeries<ScaledDataPoint>()
+        activityEffortInsulinPredictionSeries = LineGraphSeries<ScaledDataPoint>()
         maxActivityIsfValueFound = 1.0
         activityIsfSeries = LineGraphSeries<ScaledDataPoint>()
 
@@ -318,6 +320,8 @@ class OverviewDataImpl @Inject constructor(
     override var activityEffortSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
     override var activityEffortBloodSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
     override var activityEffortForecastSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var activityEffortInsulinSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
+    override var activityEffortInsulinPredictionSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()
     override var maxActivityIsfValueFound = 1.0
     override val activityIsfScale = Scale()
     override var activityIsfSeries: SeriesData = LineGraphSeries<ScaledDataPoint>()

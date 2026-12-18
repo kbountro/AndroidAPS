@@ -415,10 +415,12 @@ class GraphData @Inject constructor(
     }
 
     /**
-     * The AutoISF activity curve's effort part, mg/dL per hour: thick, the uptake the loop counted as insulin activity;
-     * thin under it, what the muscle was taking up then, a CGM lag ahead of it; dashed from now on, what the loop expects
-     * if the activity carries on. From 0 to a tenth above the highest of them, at least 10 so that a quiet day does not
-     * magnify its last traces.
+     * Glucose leaving the blood, mg/dL per hour, split into what takes it. The working muscle (the AutoISF activity
+     * curve's effort part): thick, the uptake the loop counted as insulin activity; thin under it, what the muscle was
+     * taking up then, a CGM lag ahead of it; dashed from now on, what the loop expects if the activity carries on. And the
+     * insulin's own, in the insulin activity's colour: its activity times the ISF of the time, solid up to now and dashed
+     * ahead, so the two can be read against each other -- their sum is what the BGI line shows. From 0 to a tenth above the
+     * highest of them, at least 10 so that a quiet day does not magnify the pools' last traces.
      */
     fun addActivityEffort(useForScale: Boolean, scale: Double) {
         val top = max(10.0, overviewData.maxActivityEffortValueFound * 1.1)
@@ -431,6 +433,8 @@ class GraphData @Inject constructor(
         addSeries(overviewData.activityEffortBloodSeries as LineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityEffortSeries as LineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityEffortForecastSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityEffortInsulinSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityEffortInsulinPredictionSeries as LineGraphSeries<ScaledDataPoint>)
     }
 
     /**

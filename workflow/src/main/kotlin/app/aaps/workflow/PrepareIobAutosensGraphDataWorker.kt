@@ -147,6 +147,11 @@ class PrepareIobAutosensGraphDataWorker(
         val now = dateUtil.now().toDouble()
         data.overviewData.maxIAValue = 0.0
 
+        // the insulin's own glucose removal, for the Physical activity graph to draw beside the muscle's uptake
+        val effortInsulinArray: MutableList<ScaledDataPoint> = ArrayList()
+        val effortInsulinPredictionArray: MutableList<ScaledDataPoint> = ArrayList()
+        data.overviewData.maxActivityEffortValueFound = 0.0
+
         val bgiArrayHist: MutableList<ScaledDataPoint> = ArrayList()
         val bgiArrayPrediction: MutableList<ScaledDataPoint> = ArrayList()
         data.overviewData.maxBGIValue = Double.MIN_VALUE
@@ -210,8 +215,10 @@ class PrepareIobAutosensGraphDataWorker(
                 val devBgiScale = overviewMenus.isEnabledIn(OverviewMenus.CharType.DEV) == overviewMenus.isEnabledIn(OverviewMenus.CharType.BGI)
                 val deviation = if (devBgiScale) autosensData.deviation else 0.0
                 val sens = autosensData.sens
-                // with the working muscle's uptake the loop counted as insulin activity, as the deviations take it
-                val bgi: Double = iob.activity * sens * 5.0 + (if (time <= now) activityEffortHistory.uptakeAt(time) / 12.0 else 0.0)
+                // with the working muscle's uptake the loop counted as insulin activity, as the deviations take it; ahead of now,
+                // the uptake the loop expects, as its own predictions hold it
+                val bgi: Double = iob.activity * sens * 5.0 +
+                    (if (time <= now) activityEffortHistory.uptakeAt(time) else effortForecastAt(time.toLong())) / 12.0
                 if (time <= now) bgiArrayHist.add(ScaledDataPoint(time, bgi, data.overviewData.bgiScale))
                 else bgiArrayPrediction.add(ScaledDataPoint(time, bgi, data.overviewData.bgiScale))
                 data.overviewData.maxBGIValue = max(data.overviewData.maxBGIValue, max(abs(bgi), deviation))
@@ -235,6 +242,15 @@ class PrepareIobAutosensGraphDataWorker(
             if (time <= now) actArrayHist.add(ScaledDataPoint(time, iob.activity, data.overviewData.actScale))
             else actArrayPrediction.add(ScaledDataPoint(time, iob.activity, data.overviewData.actScale))
             data.overviewData.maxIAValue = max(data.overviewData.maxIAValue, abs(iob.activity))
+
+            // INSULIN'S OWN UPTAKE, mg/dL per hour: the insulin activity (U a minute) times the ISF of the time, so that it
+            // stands in the same unit as the working muscle's uptake on the Physical activity graph and the two can be read
+            // against each other. Their sum is what the BGI line shows.
+            val insulinSens = autosensData?.sens ?: profile.getIsfMgdl("PrepareIobAutosensGraphDataWorker")
+            val insulinUptake = iob.activity * insulinSens * 60.0
+            if (time <= now) effortInsulinArray.add(ScaledDataPoint(time, insulinUptake, data.overviewData.activityEffortScale))
+            else effortInsulinPredictionArray.add(ScaledDataPoint(time, insulinUptake, data.overviewData.activityEffortScale))
+            data.overviewData.maxActivityEffortValueFound = max(data.overviewData.maxActivityEffortValueFound, insulinUptake)
 
             // RATIO
             if (autosensData != null) {
@@ -504,7 +520,6 @@ class PrepareIobAutosensGraphDataWorker(
         val effortArray: MutableList<ScaledDataPoint> = ArrayList()
         val effortBloodArray: MutableList<ScaledDataPoint> = ArrayList()
         val effortForecastArray: MutableList<ScaledDataPoint> = ArrayList()
-        data.overviewData.maxActivityEffortValueFound = 0.0
         val fiveMinutes = 5 * 60 * 1000L
         val uptakeNow = min(endTime, dateUtil.now())
         var uptakeTime = fromTime / fiveMinutes * fiveMinutes
@@ -542,6 +557,19 @@ class PrepareIobAutosensGraphDataWorker(
                     paint.strokeWidth = 4f
                     paint.pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
                     paint.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityEffortColor)
+                })
+            }
+        data.overviewData.activityEffortInsulinSeries = LineGraphSeries(Array(effortInsulinArray.size) { i -> effortInsulinArray[i] }).also {
+            it.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityColor)
+            it.thickness = 3
+        }
+        data.overviewData.activityEffortInsulinPredictionSeries =
+            LineGraphSeries(Array(effortInsulinPredictionArray.size) { i -> effortInsulinPredictionArray[i] }).also {
+                it.setCustomPaint(Paint().also { paint ->
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 3f
+                    paint.pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    paint.color = rh.gac(ctx, app.aaps.core.ui.R.attr.activityColor)
                 })
             }
         // and the recovery ratio the basal rate, the ISF and iobTH all take, as each loop run recorded it

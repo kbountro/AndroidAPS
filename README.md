@@ -751,8 +751,8 @@ jog, which lowers glucose, and a hard run. While the liver makes up for some of 
 log says how much.
 
 The home screen shows the curve's two parts in two places, each in the unit that part is measured in. The
-insulin's own "Activity" graph is left alone: the uptake it counts is the Physical activity graph's thick
-line over the ISF of each moment, the same curve rescaled, so drawing it there would say nothing new.
+insulin's own "Activity" graph is left as it is, in U a minute; the Physical activity graph draws the
+insulin's effect in glucose instead, beside the muscle's, so that the two can be read against each other.
 
 The graph menu's **"Physical activity"** graph (AutoISF, on the phone that loops; named apart from the
 insulin's "Activity") draws the effort part, in mg/dL an hour: thick and orange, the uptake the loop
@@ -762,6 +762,14 @@ sensor had yet to show; and dashed from now on, what the loop expects if the act
 takes it to, a minute at a time. The label names the two measured lines, "counted" and "in blood", in
 their colours. The axis starts at 0 and reaches a tenth above the highest of them, at least 10 mg/dL an
 hour so that a quiet day does not magnify the pools' last traces.
+
+Beside them, in the insulin activity's own colour, is the insulin's glucose removal: its activity, U a
+minute, times the ISF of the time, which puts it in the same mg/dL an hour, solid up to now and dashed
+ahead. So the graph is glucose leaving the blood, split into what takes it, and the two can be read
+against each other: at the default weights a brisk walk's 58 mg/dL an hour sits beside what an hour's
+basal removes at the same ISF, while a correction bolus at its peak dwarfs both. Their sum is what the BGI
+line shows, which counts the muscle's uptake as well (ahead of now it counts the uptake the loop expects,
+as the loop's own predictions hold it), and the deviations beside it are then what neither explains.
 
 The recovery part is a sensitivity multiplier, so it is drawn with the other ones: **"Activity ISF"** in
 the graph menu takes the same scale as AutoISF's own ISF factors, centred on 1. It is one line, the
