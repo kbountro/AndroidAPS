@@ -71,6 +71,24 @@ class ActivityMultiplierHistoryImpl @Inject constructor(
         }
     }
 
+    override fun addEarlier(runs: List<Pair<Long, Double>>) {
+        synchronized(lock) {
+            val list = loadedLocked()
+            val first = list.firstOrNull()?.start ?: Long.MAX_VALUE
+            val earlier = ArrayList<Stretch>()
+            for ((time, multiplier) in runs) {
+                if (time >= first) break
+                recordLocked(earlier, time, multiplier)
+            }
+            if (earlier.isEmpty()) return
+            // the last of them must not run into what is recorded, which would leave the two overlapping
+            earlier.last().let { if (it.closedAt > first) it.closedAt = first }
+            list.addAll(0, earlier)
+            list.removeAll { it.end < (list.lastOrNull()?.end ?: 0L) - KEEP_MS }
+            saveLocked(list)
+        }
+    }
+
     /**
      * Adds the loop run at [time], which applied [multiplier], to [list]. False if that changes nothing: the run is older
      * than what is recorded, or applied none while none holds.

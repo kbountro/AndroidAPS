@@ -7,21 +7,22 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /**
- * What the activity curve gave the loop runs of the last two days, so that their ratios can be worked out again with
- * other settings ([ActivityCurve.applied]). The pools do not depend on the weights or the floor, which only turn them into
- * ratios: when one of these changes, the basal ratios the insulin engine counts the delivered basal against
- * (ActivityMultiplierHistory) and the ISF ratios of the Physical activity graph (ActivityCurveHistory) are worked out
- * again from these runs. At most one run per 5 minutes, the last, for two days and the run before them, as long as the
- * ratio histories keep theirs; kept in the preferences, so that they survive a restart.
+ * What the activity curve gave the loop runs of the last two days, so that their ratios and the uptake the loop counted
+ * can be worked out again with other settings ([ActivityCurve.applied], [ActivityCurve.appliedEffort]). The pools do not
+ * depend on the weights or the floor, which only turn them into ratios and an uptake: when one of these changes, the
+ * basal ratios the insulin engine counts the delivered basal against (ActivityMultiplierHistory), the ISF ratios of the
+ * Physical activity graph (ActivityCurveHistory) and the uptake the past deviations take off (ActivityEffortHistory) are
+ * worked out again from these runs. At most one run per 5 minutes, the last, for two days and the run before them, as
+ * long as the histories keep theirs; kept in the preferences, so that they survive a restart.
  */
 internal class ActivityCurveRuns(private val preferences: Preferences) {
 
     /**
-     * A loop run at [time]: the curve's [pools]; [basalGlucose], what the profile's basal rate cleared then (mg/dL per
-     * hour, for the effort part); and [otherwise], the ratio the activity monitor set then where the curve gave none
-     * (inactivity's, or 1), null if it set none at all (switched off, or a temp target set the ratio instead).
+     * A loop run at [time]: the curve's [pools], and [otherwise], the ratio the activity monitor set then where the curve
+     * gave none (inactivity's, or 1), null if it set none at all (switched off, or a temp target set the ratio instead),
+     * and then counted no uptake either.
      */
-    data class Run(val time: Long, val pools: ActivityCurve.State, val basalGlucose: Double, val otherwise: Double?)
+    data class Run(val time: Long, val pools: ActivityCurve.State, val otherwise: Double?)
 
     companion object {
 
@@ -30,6 +31,9 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
 
         /** Two days, as long as the ratio histories keep theirs. */
         const val KEEP_MS = ActivityCurveHistory.KEEP_MS
+
+        /** The most the CGM stage can hold: the fast and carry-over pools both full ([ActivityCurve.MAX_INTENSITY] each). */
+        const val SEEN_MAX = 2.0 * ActivityCurve.MAX_INTENSITY
     }
 
     private val lock = Any()
@@ -78,8 +82,8 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
 
     private fun valid(run: Run): Boolean {
         val p = run.pools
-        return listOf(p.fast, p.carry, p.late, p.adrenaline, run.basalGlucose).all { it >= 0.0 && !it.isInfinite() } &&
-            p.adrenaline <= 1.0 && (run.otherwise == null || (run.otherwise > 0.0 && !run.otherwise.isInfinite()))
+        return listOf(p.fast, p.carry, p.late, p.adrenaline, p.seen).all { it >= 0.0 && !it.isInfinite() } &&
+            p.adrenaline <= 1.0 && p.seen <= SEEN_MAX && (run.otherwise == null || (run.otherwise > 0.0 && !run.otherwise.isInfinite()))
     }
 
     /** Drops what is older than [KEEP_MS] before [time], keeping the last run before it, where the histories start. */
@@ -91,10 +95,10 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
     private fun persistLocked(list: List<Run>) =
         preferences.put(StringNonKey.ActivityCurveRuns, list.joinToString(";") { encode(it) })
 
-    /** time,fast,carry,late,adrenaline,basalGlucose,otherwise: the pools to a millionth, otherwise empty when null. */
+    /** time,fast,carry,late,adrenaline,seen,otherwise: the pools to a millionth, otherwise empty when null. */
     private fun encode(run: Run): String = with(run) {
         "$time,${plain(pools.fast, 6)},${plain(pools.carry, 6)},${plain(pools.late, 6)},${plain(pools.adrenaline, 6)}," +
-            "${plain(basalGlucose, 3)},${otherwise?.let { plain(it, 4) } ?: ""}"
+            "${plain(pools.seen, 6)},${otherwise?.let { plain(it, 4) } ?: ""}"
     }
 
     private fun plain(value: Double, decimals: Int): String =
@@ -104,13 +108,21 @@ internal class ActivityCurveRuns(private val preferences: Preferences) {
         loaded?.let { return it }
         val list = ArrayList<Run>()
         for (item in preferences.get(StringNonKey.ActivityCurveRuns).split(';')) {
-            val f = item.split(',')
+            // time,fast,carry,late,adrenaline,seen,otherwise. A row from before the CGM stage has six fields and no seen,
+            // which reads as a sensor that has caught up with the uptake the pools hold. The version before that kept what
+            // the basal rate cleared (mg/dL per hour) where seen now stands: such a row is read as this one and then
+            // thrown out by [valid], since the glucose a basal rate clears is far above anything a pool can hold.
+            val raw = item.split(',')
+            val f = if (raw.size == 6) raw.subList(0, 5) + "" + raw[5] else raw
             if (f.size != 7) continue
             val time = f[0].toLongOrNull() ?: continue
-            val values = f.subList(1, 6).map { it.toDoubleOrNull() }
+            val values = f.subList(1, 5).map { it.toDoubleOrNull() }
             if (values.any { it == null }) continue
+            val pools = ActivityCurve.State(values[0]!!, values[1]!!, values[2]!!, values[3]!!)
+            val seen = if (f[5].isEmpty()) (pools.fast + pools.carry) * (1.0 - pools.adrenaline)
+            else f[5].toDoubleOrNull() ?: continue
             val otherwise = if (f[6].isEmpty()) null else f[6].toDoubleOrNull() ?: continue
-            val run = Run(time, ActivityCurve.State(values[0]!!, values[1]!!, values[2]!!, values[3]!!), values[4]!!, otherwise)
+            val run = Run(time, pools.copy(seen = seen), otherwise)
             if (!valid(run) || (list.isNotEmpty() && time <= list.last().time)) continue // keep them in order
             list.add(run)
         }

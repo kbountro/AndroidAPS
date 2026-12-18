@@ -1166,6 +1166,7 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
             var usePP_ISFForScale = false
             var useDURA_ISFForScale = false
             var useACT_CURVEForScale = false
+            var useACT_ISFForScale = false
             when {
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ABS.ordinal)        -> useABSForScale = true
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.IOB.ordinal)        -> useIobForScale = true
@@ -1184,6 +1185,7 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.PP_ISF.ordinal)     -> usePP_ISFForScale = true
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.DUR_ISF.ordinal)    -> useDURA_ISFForScale = true
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)  -> useACT_CURVEForScale = true
+                overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)    -> useACT_ISFForScale = true
             }
 
             val alignDevBgiScale = menuChartSettings[g + 1][OverviewMenus.CharType.DEV.ordinal] && menuChartSettings[g + 1][OverviewMenus.CharType.BGI.ordinal]
@@ -1222,6 +1224,10 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
                 //minAutoIsfFactor = min(minAutoIsfFactor, overviewData.minDuraIsfValueFound)
                 commonIsfCount++
             }
+            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)) {
+                maxAutoIsfFactor = max(maxAutoIsfFactor, overviewData.maxActivityIsfValueFound)
+                commonIsfCount++
+            }
             val useCommonISFForScale = commonIsfCount>1
             //val maxYValueForScale = maxAutoIsfFactor    //max(maxAutoIsfFactor, 2.0 - minAutoIsfFactor)       // ensure Y=1 is in the center of the graph
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ABS.ordinal)) secondGraphData.addAbsIob(useABSForScale, 1.0, maxCommonIob)
@@ -1240,7 +1246,8 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.DEVSLOPE.ordinal)) secondGraphData.addDeviationSlope(useDSForScale,if (useDSForScale) 1.0 else 0.8, useRatioForScale)
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.HR.ordinal)) secondGraphData.addHeartRate(useHRForScale, if (useHRForScale) 1.0 else 0.8)
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.STEPS.ordinal)) secondGraphData.addSteps(useSTEPSForScale, if (useSTEPSForScale) 1.0 else 0.8)
-            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)) secondGraphData.addActivityCurve(useACT_CURVEForScale, if (useACT_CURVEForScale) 1.0 else 0.8)
+            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)) secondGraphData.addActivityEffort(useACT_CURVEForScale, if (useACT_CURVEForScale) 1.0 else 0.8)
+            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)) secondGraphData.addActivityIsf(useACT_ISFForScale, 1.0, useCommonISFForScale, maxAutoIsfFactor)
 
             //if (menuChartSettings[g + 1][OverviewMenus.CharType.ABS.ordinal]) secondGraphData.addAbsIob(useABSForScale, 1.0, maxCommonIob)
             //if (menuChartSettings[g + 1][OverviewMenus.CharType.IOB.ordinal]) secondGraphData.addIob(   useIobForScale,  1.0, maxCommonIob)
@@ -1283,7 +1290,8 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
                     overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.BG_ISF.ordinal) ||
                     overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.PP_ISF.ordinal) ||
                     overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.DUR_ISF.ordinal) ||
-                    overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)
+                    overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal) ||
+                    overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)
                     //menuChartSettings[g + 1][OverviewMenus.CharType.ABS.ordinal] ||
                     //menuChartSettings[g + 1][OverviewMenus.CharType.IOB.ordinal] ||
                     //menuChartSettings[g + 1][OverviewMenus.CharType.COB.ordinal] ||

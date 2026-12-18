@@ -330,8 +330,8 @@ class TsunamiIobEngineImpl @Inject constructor(
             preferences.get(DoubleKey.InsulinTrafficJamBolusSpeed).coerceIn(0.1, 10.0)
         )
 
-        // The profile switch percentage that counts in the profile baseline is the one in force at the requested time,
-        // or now for a time ahead (buildDoseEventTimeline, step 4).
+        // The sick day that counts in the profile baseline is the one running at the requested time, or now for a time
+        // ahead (buildDoseEventTimeline, step 4). The profile switch percentage never counts there.
         val timeline = buildDoseEventTimeline(
             startTime, horizonTime, sensitivityRatio, boluses, records, isFakingTemps, assumeZeroTempAfter, now, min(requestedTime, now), pulses
         )
@@ -724,16 +724,6 @@ class TsunamiIobEngineImpl @Inject constructor(
         var tbFromIdx = 0
         var ebFromIdx = 0
 
-        // Where the profile switch percentage in force at percentageReference started: the first minute of the run of
-        // minutes before it with that same percentage (step 4). With no profile then, no minute is in a run.
-        val referenceMinute = Math.floorDiv(percentageReference, 60_000L) * 60_000L
-        val referencePercentage = records.minuteBasal(referenceMinute)?.percentage
-        var percentageRunStart = if (referencePercentage == null) Long.MAX_VALUE else referenceMinute
-        if (referencePercentage != null)
-            while (percentageRunStart - 60_000L >= alignedFromTime &&
-                records.minuteBasal(percentageRunStart - 60_000L)?.percentage == referencePercentage
-            ) percentageRunStart -= 60_000L
-
         // The sick day running at percentageReference, if the APS applies sick days (step 4): its factor counts over the
         // whole sick period, from the first of the sick days that follow each other up to it, until its end.
         val sickDays = SickDays.decode(preferences.get(StringNonKey.SickDays))
@@ -797,13 +787,11 @@ class TsunamiIobEngineImpl @Inject constructor(
                         }
                     }
 
-                    // 4. The profile baseline. While a profile switch percentage is in force, at the reference time
-                    // (the requested time, or now for a time ahead), it counts in the baseline over its whole run:
-                    // the baseline is the switch's rate, as delivered, so the insulin the percentage adds or withholds
-                    // is not insulin on board, and the minutes ahead keep it too. Once another percentage is in force,
-                    // the minutes of the ended one count at the profile's own rate, without its percentage: the
-                    // insulin it added and is still on board is then IOB, and the insulin it withheld negative IOB,
-                    // as from a temp basal at its rate.
+                    // 4. The profile baseline: the profile's own rate, never the profile switch percentage's. A switch's
+                    // rate already holds its percentage, so the percentage is divided back out. A percentage then counts
+                    // exactly as a temp basal at that rate on the plain profile, while it runs as well as after: the
+                    // insulin a switch above 100% adds is insulin on board as it goes in, and the insulin one below 100%
+                    // withholds is negative insulin on board. The minutes ahead count it the same way.
                     // In a past minute in which AutoISF's activity monitor had the loop multiply the basal rate
                     // (ActivityMultiplierHistory: below 1 for activity, above 1 for inactivity), the baseline is that
                     // rate times the multiplier, now and later. It is the profile baseline, and the autosens-adjusted
@@ -818,9 +806,7 @@ class TsunamiIobEngineImpl @Inject constructor(
                     // board is insulin on board.
                     val percentage = minuteBasal.percentage
                     val sickFactor = if (bTime >= sickFrom && bTime < sickUntil) sickDay?.factor ?: 1.0 else 1.0
-                    val baseRate =
-                        (if (bTime >= percentageRunStart || percentage <= 0) profileRate
-                        else profileRate * 100.0 / percentage) * sickFactor
+                    val baseRate = (if (percentage <= 0) profileRate else profileRate * 100.0 / percentage) * sickFactor
                     val activityMultiplier = if (bTime < currentNow) activityMultiplierHistory.multiplierAt(bTime) else 1.0
                     val basalRate = baseRate * activityMultiplier
                     val absAmt = absoluteRate * (durationMins / 60.0)
