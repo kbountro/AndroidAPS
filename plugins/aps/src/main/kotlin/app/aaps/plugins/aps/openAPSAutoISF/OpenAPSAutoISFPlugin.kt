@@ -942,7 +942,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         lastEffortForecast = if (otherwise == null) null else effortForecast
         lastEffortInBlood = if (otherwise == null) 0.0 else effortInBlood
         // the forecast the graph draws ahead of now, from this run's own minute
-        activityEffortHistory.forecast = lastEffortForecast?.let { ActivityEffortHistory.Forecast(dateUtil.now(), it) }
+        activityEffortHistory.forecast =
+            lastEffortForecast?.let { ActivityEffortHistory.Forecast(dateUtil.now(), it, EffortAccounting.toCome(it)) }
         // for the loop run to record, so that its ratios and uptake can be worked out again when a weight or the floor changes
         lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, otherwise)
         consoleLog.add(

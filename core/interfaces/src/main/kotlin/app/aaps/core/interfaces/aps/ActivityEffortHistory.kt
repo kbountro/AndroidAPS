@@ -28,15 +28,17 @@ interface ActivityEffortHistory {
 
     /**
      * The uptake the loop expects from [time] on if the activity carries on as the loop takes it to, mg/dL per hour, one
-     * entry a minute from [time] (ActivityCurve.effortForecast). The latest loop run's, for the Physical activity graph to
-     * draw ahead of now; null where the loop counts none. Not stored: it is replaced on every run.
+     * entry a minute from [time] (ActivityCurve.effortForecast), and [glucose], all of it added up: the glucose the muscle
+     * is still to take, mg/dL, which the loop counts as insulin on board over its own ISF (EffortAccounting). The latest
+     * loop run's, for the Physical activity graph to draw ahead of now and the home screen's effective insulin on board;
+     * null where the loop counts none. Not stored: it is replaced on every run.
      */
-    data class Forecast(val time: Long, val uptake: DoubleArray) {
+    data class Forecast(val time: Long, val uptake: DoubleArray, val glucose: Double) {
 
         override fun equals(other: Any?) = this === other ||
-            (other is Forecast && time == other.time && uptake.contentEquals(other.uptake))
+            (other is Forecast && time == other.time && glucose == other.glucose && uptake.contentEquals(other.uptake))
 
-        override fun hashCode() = 31 * time.hashCode() + uptake.contentHashCode()
+        override fun hashCode() = 31 * (31 * time.hashCode() + uptake.contentHashCode()) + glucose.hashCode()
     }
 
     /** See [Forecast]: the latest loop run's, or null. */

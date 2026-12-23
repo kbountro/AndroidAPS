@@ -61,8 +61,9 @@ class ActivityEffortHistoryImplTest : TestBase() {
     fun theLatestForecastIsKeptForTheGraphAndNotStored() {
         val h = history()
         assertThat(h.forecast).isNull()
-        h.forecast = ActivityEffortHistory.Forecast(t0, doubleArrayOf(55.0, 54.0, 53.0))
+        h.forecast = ActivityEffortHistory.Forecast(t0, doubleArrayOf(55.0, 54.0, 53.0), 1.8)
         assertThat(h.forecast?.uptake?.get(1)).isEqualTo(54.0)
+        assertThat(h.forecast?.glucose).isEqualTo(1.8)
         assertThat(stored).isEmpty()
     }
 
