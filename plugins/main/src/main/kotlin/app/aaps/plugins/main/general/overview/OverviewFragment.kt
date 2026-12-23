@@ -1040,7 +1040,11 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
         val glucose = forecast.glucose
         if (!(glucose > 0.0)) return 0.0
         val profile = profileFunction.getProfile() ?: return 0.0
-        val isf = profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight()) * profile.percentage / 100.0
+        // the percentage the switch was made with: an effective profile switch holds it in originalPercentage and reports
+        // 100 as its own, so profile.percentage alone would take nothing out (as the engine's switchPercentage knows)
+        val percentage = if (profile is ProfileSealed.EPS) profile.value.originalPercentage else profile.percentage
+        if (percentage <= 0) return 0.0
+        val isf = profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight()) * percentage / 100.0
         return if (isf > 0.0) glucose / isf else 0.0
     }
 
