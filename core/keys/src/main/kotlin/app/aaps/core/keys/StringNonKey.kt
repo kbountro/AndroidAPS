@@ -24,7 +24,9 @@ enum class StringNonKey(
     ActivityCurveHistory("activity_curve_history", defaultValue = "", exportable = false),
     /** What the activity curve gave the loop runs of the last two days, to work their ratios out again when its settings change (ActivityCurveRuns). */
     ActivityCurveRuns("activity_curve_runs", defaultValue = "", exportable = false),
-    /** The last workout marked by hand for the activity curve (ActivityWorkout.encode), or empty. */
+    /** The working muscle's uptake the loop counted as insulin activity over the last two days (ActivityEffortHistory). */
+    ActivityEffortHistory("activity_effort_history", defaultValue = "", exportable = false),
+    /** The workouts marked by hand for the activity curve (ActivityWorkouts.encode), or empty. */
     ActivityWorkout("activity_workout", defaultValue = "", exportable = false),
     /** The sick days of the last two days and the one running (SickDays.encode), or empty. */
     SickDays("sick_days", defaultValue = "", exportable = false)

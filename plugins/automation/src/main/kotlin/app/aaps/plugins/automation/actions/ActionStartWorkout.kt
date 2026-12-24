@@ -3,9 +3,9 @@ package app.aaps.plugins.automation.actions
 import android.widget.LinearLayout
 import androidx.annotation.DrawableRes
 import app.aaps.core.interfaces.aps.ActivityWorkout
+import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.queue.Callback
 import app.aaps.core.interfaces.utils.DateUtil
-import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.utils.JsonHelper
 import app.aaps.plugins.automation.R
@@ -22,7 +22,8 @@ import javax.inject.Inject
  * Starts a workout for the AutoISF activity curve ([ActivityWorkout]): from now on the curve counts every minute at
  * [intensity] at least, until [ActionEndWorkout] or, at the latest, after [duration]. Above 1.2 the workout counts as
  * hard: adrenaline then holds glucose up during it, and the muscle's uptake cuts the basal rate after it instead. A
- * workout already running is replaced; what the curve has counted of it stays.
+ * workout already running is ended now: what the curve has counted of it stays, and so does the workout, with the
+ * others of the last two days, which can be changed afterwards (Treatments, Workouts).
  */
 class ActionStartWorkout(injector: HasAndroidInjector) : Action(injector) {
 
@@ -38,9 +39,9 @@ class ActionStartWorkout(injector: HasAndroidInjector) : Action(injector) {
 
     override fun doAction(callback: Callback) {
         val now = dateUtil.now()
-        val workout = ActivityWorkout(now, now + duration.getMinutes() * 60_000L, intensity.value)
-        preferences.put(StringNonKey.ActivityWorkout, workout.encode())
-        callback.result(pumpEnactResultProvider.get().success(true).comment(rh.gs(R.string.workout_until, dateUtil.timeString(workout.end)))).run()
+        val end = now + duration.getMinutes() * 60_000L
+        ActivityWorkouts.update(preferences) { it.started(now, end, intensity.value) }
+        callback.result(pumpEnactResultProvider.get().success(true).comment(rh.gs(R.string.workout_until, dateUtil.timeString(end)))).run()
     }
 
     override fun hasDialog(): Boolean = true

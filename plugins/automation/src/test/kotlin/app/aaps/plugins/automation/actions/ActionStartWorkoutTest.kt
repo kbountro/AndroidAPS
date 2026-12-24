@@ -1,6 +1,7 @@
 package app.aaps.plugins.automation.actions
 
 import app.aaps.core.interfaces.aps.ActivityWorkout
+import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.queue.Callback
 import app.aaps.core.keys.StringNonKey
 import app.aaps.plugins.automation.R
@@ -47,6 +48,7 @@ class ActionStartWorkoutTest : ActionsTestBase() {
     }
 
     @Test fun doActionStoresAWorkoutFromNow() {
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn("")
         sut.intensity.value = 0.8
         sut.duration.setMinutes(60)
         sut.doAction(object : Callback() {
@@ -56,6 +58,21 @@ class ActionStartWorkoutTest : ActionsTestBase() {
             }
         })
         verify(preferences).put(StringNonKey.ActivityWorkout, ActivityWorkout(now, now + 60 * 60_000L, 0.8).encode())
+    }
+
+    @Test fun aWorkoutRunningIsEndedNowAndKeptWithTheNewOne() {
+        val earlier = ActivityWorkout(now - 3 * 60 * 60_000L, now - 2 * 60 * 60_000L, 1.4)
+        val running = ActivityWorkout(now - 30 * 60_000L, now + 60 * 60_000L, 1.0)
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkouts(listOf(earlier, running)).encode())
+        sut.intensity.value = 1.5
+        sut.duration.setMinutes(45)
+        sut.doAction(object : Callback() {
+            override fun run() {
+                assertThat(result.success).isTrue()
+            }
+        })
+        val expected = ActivityWorkouts(listOf(earlier, running.copy(end = now), ActivityWorkout(now, now + 45 * 60_000L, 1.5)))
+        verify(preferences).put(StringNonKey.ActivityWorkout, expected.encode())
     }
 
     @Test fun hasDialogTest() {

@@ -294,6 +294,21 @@
             android:textAppearance="@style/TextAppearance.AppCompat.Medium"
             android:textStyle="bold"
             tools:ignore="HardcodedText" />
+
+        <!-- The insulin on board with the working muscle's uptake counted as insulin too (AutoISF's activity curve):
+             shown only while there is an uptake to count. -->
+        <TextView
+            android:id="@+id/iob_effective"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:paddingBottom="3dp"
+            android:textAppearance="@style/TextAppearance.AppCompat.Small"
+            android:textColor="?attr/activityEffortColor"
+            android:visibility="gone"
+            tools:text="1.50"
+            tools:visibility="visible"
+            tools:ignore="HardcodedText" />
     </LinearLayout>
 
     <LinearLayout

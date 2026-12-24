@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -54,6 +55,7 @@ class IobCobOrefWorker @Inject internal constructor(
     @Inject lateinit var autosensDataProvider: Provider<AutosensData>
     @Inject lateinit var decimalFormatter: DecimalFormatter
     @Inject lateinit var processedDeviceStatusData: ProcessedDeviceStatusData
+    @Inject lateinit var activityEffortHistory: ActivityEffortHistory
 
     class IobCobOrefWorkerData(
         val iobCobCalculator: IobCobCalculator, // cannot be injected : HistoryBrowser uses different instance
@@ -126,7 +128,9 @@ class IobCobOrefWorker @Inject internal constructor(
                 avgDelta = (bg - bucketedData[i + 3].recalculated) / 3
                 val sens = profile.getIsfMgdlForCarbs(bgTime, "IobCobOrefWorker", config, processedDeviceStatusData)
                 val iob = data.iobCobCalculator.calculateFromTreatmentsAndTemps(bgTime, profile)
-                val bgi = -iob.activity * sens * 5
+                // the working muscle's uptake the loop counted as insulin activity then (ActivityEffortHistory), mg/dL
+                // per hour: explained like the insulin's, so that it is not read as sensitivity or carb absorption
+                val bgi = -iob.activity * sens * 5 - activityEffortHistory.uptakeAt(bgTime) / 12.0
                 val deviation = delta - bgi
                 val avgDeviation = ((avgDelta - bgi) * 1000).roundToLong() / 1000.0
                 var slopeFromMaxDeviation = 0.0

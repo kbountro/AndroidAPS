@@ -30,6 +30,7 @@ import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.graph.data.GraphViewWithCleanup
+import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.automation.Automation
@@ -103,6 +104,7 @@ import app.aaps.core.ui.dialogs.OKDialog
 import app.aaps.core.ui.elements.SingleClickButton
 import app.aaps.core.ui.extensions.runOnUiThread
 import app.aaps.core.ui.extensions.toVisibility
+import app.aaps.core.utils.MidnightUtils
 import app.aaps.core.ui.extensions.toVisibilityKeepSpace
 import app.aaps.plugins.main.R
 import app.aaps.plugins.main.databinding.OverviewFragmentBinding
@@ -139,6 +141,7 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
     @Inject lateinit var loop: Loop
     @Inject lateinit var activePlugin: ActivePlugin
     @Inject lateinit var iobCobCalculator: IobCobCalculator
+    @Inject lateinit var activityEffortHistory: ActivityEffortHistory
     @Inject lateinit var dexcomBoyda: DexcomBoyda
     @Inject lateinit var xDripSource: XDripSource
     @Inject lateinit var notificationStore: NotificationStore
@@ -1022,19 +1025,58 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
     private fun iobText(): String =
         rh.gs(app.aaps.core.ui.R.string.format_insulin_units, bolusIob().iob + basalIob().basaliob)
 
-    private fun iobDialogText(): String =
-        rh.gs(app.aaps.core.ui.R.string.format_insulin_units, bolusIob().iob + basalIob().basaliob) + "\n" +
+    /**
+     * The insulin the working muscle's uptake still to come stands for, U: the glucose AutoISF's activity curve expects
+     * the muscle to take from here on (ActivityEffortHistory.Forecast, mg/dL) over the profile's own ISF for the time of
+     * day. The ISF is the profile's, with a profile switch's percentage taken back out, never the loop's variable
+     * sensitivity: a percentage scales the insulin given and AutoISF moves its sensitivity as a dosing lever, while this
+     * asks how much insulin the glucose is worth. 0 where the loop counts no uptake, and 0 once the run it came from is
+     * more than [ActivityEffortHistory.HOLD_MS] old, as a run's uptake holds no longer than that: a loop that has stopped
+     * leaves its last forecast behind, and it should not go on being shown.
+     */
+    private fun muscleIob(): Double {
+        val forecast = activityEffortHistory.forecast ?: return 0.0
+        if (dateUtil.now() - forecast.time > ActivityEffortHistory.HOLD_MS) return 0.0
+        val glucose = forecast.glucose
+        if (!(glucose > 0.0)) return 0.0
+        val profile = profileFunction.getProfile() ?: return 0.0
+        // the percentage the switch was made with: an effective profile switch holds it in originalPercentage and reports
+        // 100 as its own, so profile.percentage alone would take nothing out (as the engine's switchPercentage knows)
+        val percentage = if (profile is ProfileSealed.EPS) profile.value.originalPercentage else profile.percentage
+        if (percentage <= 0) return 0.0
+        val isf = profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight()) * percentage / 100.0
+        return if (isf > 0.0) glucose / isf else 0.0
+    }
+
+    private fun iobDialogText(): String {
+        val muscle = muscleIob()
+        val insulin = bolusIob().iob + basalIob().basaliob
+        return rh.gs(app.aaps.core.ui.R.string.format_insulin_units, insulin) + "\n" +
             rh.gs(app.aaps.core.ui.R.string.bolus) + ": " + rh.gs(app.aaps.core.ui.R.string.format_insulin_units, bolusIob().iob) + "\n" +
-            rh.gs(app.aaps.core.ui.R.string.basal) + ": " + rh.gs(app.aaps.core.ui.R.string.format_insulin_units, basalIob().basaliob)
+            rh.gs(app.aaps.core.ui.R.string.basal) + ": " + rh.gs(app.aaps.core.ui.R.string.format_insulin_units, basalIob().basaliob) +
+            if (muscle > 0.0)
+                "\n\n" + rh.gs(R.string.iob_effective_dialog, rh.gs(app.aaps.core.ui.R.string.format_insulin_units, insulin + muscle)) +
+                    "\n" + rh.gs(R.string.activity_curve_muscle) + ": " +
+                    rh.gs(app.aaps.core.ui.R.string.format_insulin_units, muscle)
+            else ""
+    }
 
     private fun updateIobCob() {
         val iobText = iobText()
         val iobDialogText = iobDialogText()
+        val muscleIob = muscleIob()
+        val effectiveIobText =
+            if (muscleIob > 0.0)
+                rh.gs(app.aaps.core.ui.R.string.format_insulin_units, bolusIob().iob + basalIob().basaliob + muscleIob)
+            else null
         val displayText = iobCobCalculator.getCobInfo("Overview COB").displayText(rh, decimalFormatter)
         val lastCarbsTime = persistenceLayer.getNewestCarbs()?.timestamp ?: 0L
         runOnUiThread {
             _binding ?: return@runOnUiThread
             binding.infoLayout.iob.text = iobText
+            // and under it, while the activity curve counts an uptake, the same with the working muscle's counted as insulin
+            binding.infoLayout.iobEffective.text = effectiveIobText ?: ""
+            binding.infoLayout.iobEffective.visibility = (effectiveIobText != null).toVisibility()
             binding.infoLayout.iobLayout.setOnClickListener { activity?.let { OKDialog.show(it, rh.gs(app.aaps.core.ui.R.string.iob), iobDialogText) } }
             // cob
             var cobText = displayText ?: rh.gs(app.aaps.core.ui.R.string.value_unavailable_short)
@@ -1166,6 +1208,7 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
             var usePP_ISFForScale = false
             var useDURA_ISFForScale = false
             var useACT_CURVEForScale = false
+            var useACT_ISFForScale = false
             when {
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ABS.ordinal)        -> useABSForScale = true
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.IOB.ordinal)        -> useIobForScale = true
@@ -1184,6 +1227,7 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.PP_ISF.ordinal)     -> usePP_ISFForScale = true
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.DUR_ISF.ordinal)    -> useDURA_ISFForScale = true
                 overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)  -> useACT_CURVEForScale = true
+                overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)    -> useACT_ISFForScale = true
             }
 
             val alignDevBgiScale = menuChartSettings[g + 1][OverviewMenus.CharType.DEV.ordinal] && menuChartSettings[g + 1][OverviewMenus.CharType.BGI.ordinal]
@@ -1222,6 +1266,10 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
                 //minAutoIsfFactor = min(minAutoIsfFactor, overviewData.minDuraIsfValueFound)
                 commonIsfCount++
             }
+            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)) {
+                maxAutoIsfFactor = max(maxAutoIsfFactor, overviewData.maxActivityIsfValueFound)
+                commonIsfCount++
+            }
             val useCommonISFForScale = commonIsfCount>1
             //val maxYValueForScale = maxAutoIsfFactor    //max(maxAutoIsfFactor, 2.0 - minAutoIsfFactor)       // ensure Y=1 is in the center of the graph
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ABS.ordinal)) secondGraphData.addAbsIob(useABSForScale, 1.0, maxCommonIob)
@@ -1240,7 +1288,8 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.DEVSLOPE.ordinal)) secondGraphData.addDeviationSlope(useDSForScale,if (useDSForScale) 1.0 else 0.8, useRatioForScale)
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.HR.ordinal)) secondGraphData.addHeartRate(useHRForScale, if (useHRForScale) 1.0 else 0.8)
             if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.STEPS.ordinal)) secondGraphData.addSteps(useSTEPSForScale, if (useSTEPSForScale) 1.0 else 0.8)
-            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)) secondGraphData.addActivityCurve(useACT_CURVEForScale, if (useACT_CURVEForScale) 1.0 else 0.8)
+            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)) secondGraphData.addActivityEffort(useACT_CURVEForScale, if (useACT_CURVEForScale) 1.0 else 0.8)
+            if (overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)) secondGraphData.addActivityIsf(useACT_ISFForScale, 1.0, useCommonISFForScale, maxAutoIsfFactor)
 
             //if (menuChartSettings[g + 1][OverviewMenus.CharType.ABS.ordinal]) secondGraphData.addAbsIob(useABSForScale, 1.0, maxCommonIob)
             //if (menuChartSettings[g + 1][OverviewMenus.CharType.IOB.ordinal]) secondGraphData.addIob(   useIobForScale,  1.0, maxCommonIob)
@@ -1283,7 +1332,8 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
                     overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.BG_ISF.ordinal) ||
                     overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.PP_ISF.ordinal) ||
                     overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.DUR_ISF.ordinal) ||
-                    overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal)
+                    overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_CURVE.ordinal) ||
+                    overviewMenus.isActiveCharTypeData(g+1,OverviewMenus.CharType.ACT_ISF.ordinal)
                     //menuChartSettings[g + 1][OverviewMenus.CharType.ABS.ordinal] ||
                     //menuChartSettings[g + 1][OverviewMenus.CharType.IOB.ordinal] ||
                     //menuChartSettings[g + 1][OverviewMenus.CharType.COB.ordinal] ||

@@ -131,7 +131,14 @@ class GraphData @Inject constructor(
         addSeries(overviewData.therapyEventSeries as PointsWithLabelGraphSeries<DataPointWithLabelInterface>)
     }
 
+    /**
+     * The insulin activity as AAPS has always drawn it, untouched, and under it the whole of what the loop acts on: the
+     * same activity with the working muscle's uptake counted as insulin as well (the activity curve's effort part over the
+     * profile's own ISF). The gap between the two lines is the muscle's share.
+     */
     fun addActivity(scale: Double) {
+        addSeries(overviewData.activityTotalSeries as FixedLineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityTotalPredictionSeries as FixedLineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activitySeries as FixedLineGraphSeries<ScaledDataPoint>)
         addSeries(overviewData.activityPredictionSeries as FixedLineGraphSeries<ScaledDataPoint>)
         overviewData.actScale.multiplier = maxY * scale / overviewData.maxIAValue
@@ -415,18 +422,39 @@ class GraphData @Inject constructor(
     }
 
     /**
-     * The AutoISF activity curve: the basal ratio, thick, under the ISF ratio, so that both show where they are the same. From
-     * 0 to 0.2 above the highest value, at least 1: without activity the lines rest at 1, and at the top edge they would hide in it.
+     * The AutoISF activity curve's effort part, mg/dL per hour: thick, the uptake the loop counted as insulin activity;
+     * thin under it, what the muscle was taking up then, a CGM lag ahead of it; dashed from now on, what the loop expects
+     * if the activity carries on. From 0 to a tenth above the highest of them, at least 10 so that a quiet day does not
+     * magnify its last traces.
      */
-    fun addActivityCurve(useForScale: Boolean, scale: Double) {
-        val top = max(1.0, overviewData.maxActivityCurveValueFound) + 0.2
+    fun addActivityEffort(useForScale: Boolean, scale: Double) {
+        val top = max(10.0, overviewData.maxActivityEffortValueFound * 1.1)
         if (useForScale) {
             minY = 0.0
             maxY = top
-            yStep = 0.1
+            yStep = if (top > 50.0) 20.0 else 5.0
         }
-        overviewData.activityCurveScale.multiplier = maxY * scale / top
-        addSeries(overviewData.activityBasalSeries as LineGraphSeries<ScaledDataPoint>)
+        overviewData.activityEffortScale.multiplier = maxY * scale / top
+        addSeries(overviewData.activityEffortBloodSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityEffortSeries as LineGraphSeries<ScaledDataPoint>)
+        addSeries(overviewData.activityEffortForecastSeries as LineGraphSeries<ScaledDataPoint>)
+    }
+
+    /**
+     * The AutoISF activity curve's recovery ratio, which the basal rate, the ISF and iobTH all take: one of the ISF
+     * factors, on their shared scale, centred on 1.
+     */
+    fun addActivityIsf(useForScale: Boolean, scale: Double, useCommonFactor: Boolean, maxCommonFactor: Double) {
+        if (useCommonFactor) {
+            maxY = maxCommonFactor
+            minY = 2.0 - maxY
+        } else if (useForScale) {
+            maxY = max(overviewData.maxActivityIsfValueFound, maxCommonFactor)
+            minY = 2.0 - maxY
+        }
+        if (maxY == 1.0) maxY += 1.0e-6
+        if (minY == 1.0) minY -= 1.0e-6
+        overviewData.activityIsfScale.multiplier = maxY * scale / max(overviewData.maxActivityIsfValueFound, maxCommonFactor)
         addSeries(overviewData.activityIsfSeries as LineGraphSeries<ScaledDataPoint>)
     }
 

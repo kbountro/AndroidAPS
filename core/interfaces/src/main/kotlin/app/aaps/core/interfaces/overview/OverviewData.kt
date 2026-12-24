@@ -67,6 +67,10 @@ interface OverviewData {
     var activitySeries: SeriesData
     var activityPredictionSeries: SeriesData
 
+    // the same with the working muscle's uptake counted as insulin too: the whole of what the loop acts on, U a minute
+    var activityTotalSeries: SeriesData
+    var activityTotalPredictionSeries: SeriesData
+
     var maxBgParabolaValue: Double
     val bgParabolaScale: Scale
     var bgParabolaSeries: SeriesData
@@ -147,10 +151,15 @@ interface OverviewData {
     val finalIsfScale: Scale
     var finalIsfSeries: SeriesData
 
-    // AutoISF activity curve (the Physical activity graph): the ratios the activity monitor had the loop apply to the basal
-    // rate and to the ISF, which iobTH takes too
-    var maxActivityCurveValueFound: Double
-    val activityCurveScale: Scale
-    var activityBasalSeries: SeriesData
+    // AutoISF activity curve: the effort's uptake (the Physical activity graph), mg/dL per hour, as the CGM shows it, as
+    // the muscle took it up and as the loop expects it ahead; and the recovery ratio the basal rate, the ISF and iobTH
+    // take, drawn among the other ISF factors
+    var maxActivityEffortValueFound: Double
+    val activityEffortScale: Scale
+    var activityEffortSeries: SeriesData
+    var activityEffortBloodSeries: SeriesData
+    var activityEffortForecastSeries: SeriesData
+    var maxActivityIsfValueFound: Double
+    val activityIsfScale: Scale
     var activityIsfSeries: SeriesData
 }
