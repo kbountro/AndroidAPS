@@ -38,6 +38,7 @@ import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.interfaces.workflow.CalculationWorkflow
 import app.aaps.core.objects.extensions.combine
+import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.workflow.LoggingWorker
 import app.aaps.core.utils.MidnightUtils
 import app.aaps.core.utils.receivers.DataWorkerStorage
@@ -249,8 +250,11 @@ class PrepareIobAutosensGraphDataWorker(
             // that one as a dosing lever, not as a measure of how much glucose a unit really moves, so it would make this
             // line wander with a heuristic. A profile switch's percentage is taken back out for the same reason: it scales
             // the insulin given, not the glucose a unit of it moves, so leaving it in would step the line at every switch.
+            // It is the percentage the switch was made with: an effective profile switch holds it in originalPercentage and
+            // reports 100 as its own, so profile.percentage alone would take nothing out (as the engine's switchPercentage knows).
+            val percentage = if (profile is ProfileSealed.EPS) profile.value.originalPercentage else profile.percentage
             val profileIsf =
-                profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time)) * profile.percentage / 100.0
+                if (percentage > 0) profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight(time)) * percentage / 100.0 else 0.0
             val muscleUptake = if (time <= now) activityEffortHistory.uptakeAt(time) else effortForecastAt(time)
             val totalActivity = iob.activity + if (profileIsf > 0.0) muscleUptake / 60.0 / profileIsf else 0.0
             if (time <= now) totalArrayHist.add(ScaledDataPoint(time, totalActivity, data.overviewData.actScale))

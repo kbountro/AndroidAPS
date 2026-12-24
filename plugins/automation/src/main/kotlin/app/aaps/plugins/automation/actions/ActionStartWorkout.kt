@@ -6,7 +6,6 @@ import app.aaps.core.interfaces.aps.ActivityWorkout
 import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.queue.Callback
 import app.aaps.core.interfaces.utils.DateUtil
-import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.utils.JsonHelper
 import app.aaps.plugins.automation.R
@@ -41,8 +40,7 @@ class ActionStartWorkout(injector: HasAndroidInjector) : Action(injector) {
     override fun doAction(callback: Callback) {
         val now = dateUtil.now()
         val end = now + duration.getMinutes() * 60_000L
-        val workouts = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout)).started(now, end, intensity.value)
-        preferences.put(StringNonKey.ActivityWorkout, workouts.encode())
+        ActivityWorkouts.update(preferences) { it.started(now, end, intensity.value) }
         callback.result(pumpEnactResultProvider.get().success(true).comment(rh.gs(R.string.workout_until, dateUtil.timeString(end)))).run()
     }
 

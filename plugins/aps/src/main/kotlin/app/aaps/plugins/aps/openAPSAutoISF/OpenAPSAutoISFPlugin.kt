@@ -1043,6 +1043,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
      * ([recomputeActivityHistory]); the loop's next run takes the curve up from its new pools, and the insulin on board
      * and the deviations are worked out again from the first run that changed, unless none did. A change before the first
      * run recorded is worked out from that run on.
+     *
+     * The steps are read before the lock is taken, since they may come from the database, and those StepService holds once
+     * more under it: a loop run that came in between has brought the curve up to minutes that were not completed at the
+     * first read, and they must count with their steps, not as minutes without any.
      */
     internal fun reworkActivityFrom(from: Long) {
         val settings = activitySettings()
@@ -1051,10 +1055,12 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val recorded = activityCurveRuns.runs()
         if (recorded.isEmpty()) return
         val start = recorded[max(0, recorded.indexOfLast { it.time < from })]
-        // the steps, read before the lock is taken, since they may come from the database
-        val minutes = stepMinutes(ActivityCurve.neededAfter(start.minute) + 1, fromWatch)
+        val first = ActivityCurve.neededAfter(start.minute) + 1
+        val read = stepMinutes(first, fromWatch)
         val firstChanged = synchronized(activityHistoryLock) {
             curveReworks++
+            // those StepService holds as they are now, which reach as far as any loop run has counted
+            val minutes = (read + StepService.completedMinutesAfter(first - 1, fromWatch)).toMap().toList().sortedBy { it.first }
             val workouts = curveWorkouts(ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout)))
             // the runs as they are now: a loop run may have recorded one since they were read
             val after = activityCurveRuns.runs().filter { it.time > start.time }

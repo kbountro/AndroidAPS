@@ -4,7 +4,6 @@ import androidx.annotation.DrawableRes
 import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.queue.Callback
 import app.aaps.core.interfaces.utils.DateUtil
-import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.automation.R
 import dagger.android.HasAndroidInjector
@@ -25,12 +24,10 @@ class ActionEndWorkout(injector: HasAndroidInjector) : Action(injector) {
 
     override fun doAction(callback: Callback) {
         val now = dateUtil.now()
-        val workouts = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout)).ended(now)
-        if (workouts == null) {
+        if (ActivityWorkouts.update(preferences) { it.ended(now) } == null) {
             callback.result(pumpEnactResultProvider.get().success(false).comment(R.string.no_workout_running)).run()
             return
         }
-        preferences.put(StringNonKey.ActivityWorkout, workouts.encode())
         callback.result(pumpEnactResultProvider.get().success(true).comment(R.string.workout_ended)).run()
     }
 

@@ -106,12 +106,16 @@ class WorkoutDialog : DialogFragmentWithDate() {
         activity?.let { activity ->
             val title = rh.gs(if (old == null) R.string.workout_edit_add_title else R.string.workout_edit_title)
             OKDialog.showConfirmation(activity, title, HtmlHelper.fromHtml(lines.joinToString("<br/>")), {
-                // The list may have changed since the dialog opened (a workout started by automation).
+                // Made on the list as it is now, which may have changed since the dialog opened (a workout started by
+                // automation), and under its lock, so that an automation action meanwhile cannot write over it.
                 val now = dateUtil.now()
-                val workouts = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout))
-                val stored = if (old == null) workouts.added(new, now) else workouts.changed(old, new, now)
-                if (stored == null) ToastUtils.warnToast(activity, message(workouts.refusal(old, new, now)))
-                else store(stored, from)
+                var refusal: ActivityWorkouts.Refusal? = null
+                val stored = ActivityWorkouts.update(preferences) { workouts ->
+                    refusal = workouts.refusal(old, new, now)
+                    if (old == null) workouts.added(new, now) else workouts.changed(old, new, now)
+                }
+                if (stored == null) ToastUtils.warnToast(activity, message(refusal))
+                else reworkFrom(stored, from)
             })
         }
         return true
@@ -123,16 +127,15 @@ class WorkoutDialog : DialogFragmentWithDate() {
         val message = rh.gs(R.string.workout_edit_remove_confirm, dateUtil.dateAndTimeString(old.start), minutes(old).toInt()) +
             "<br/><br/>" + rh.gs(R.string.workout_edit_reworked_from, dateUtil.dateAndTimeString(old.start))
         OKDialog.showConfirmation(activity, rh.gs(R.string.workout_edit_title), HtmlHelper.fromHtml(message), {
-            val workouts = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout)).removed(old)
+            val workouts = ActivityWorkouts.update(preferences) { it.removed(old) }
             if (workouts == null) ToastUtils.warnToast(activity, message(ActivityWorkouts.Refusal.NOT_FOUND))
-            else store(workouts, old.start)
+            else reworkFrom(workouts, old.start)
             if (isAdded) dismissAllowingStateLoss()
         })
     }
 
-    /** Stores [workouts] and has the activity curve worked out again from [from] on. */
-    private fun store(workouts: ActivityWorkouts, from: Long) {
-        preferences.put(StringNonKey.ActivityWorkout, workouts.encode())
+    /** Has the activity curve worked out again from [from] on, now that [workouts] are stored. */
+    private fun reworkFrom(workouts: ActivityWorkouts, from: Long) {
         aapsLogger.debug(LTag.UI, "Workouts changed from ${dateUtil.dateAndTimeString(from)} on: ${workouts.encode()}")
         rxBus.send(EventActivityWorkoutsChanged(from))
     }

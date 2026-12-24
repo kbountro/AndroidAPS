@@ -1,5 +1,8 @@
 package app.aaps.core.interfaces.aps
 
+import app.aaps.core.keys.StringNonKey
+import app.aaps.core.keys.interfaces.Preferences
+
 /**
  * The workouts marked by hand for the AutoISF activity curve ([ActivityWorkout]), oldest first: those that ended within
  * the last two days, as long as the curve's histories keep theirs ([KEEP_MS]), and the one running. The automation
@@ -7,8 +10,8 @@ package app.aaps.core.interfaces.aps
  * forgotten at the time added (Treatments, Workouts), and the activity curve is then worked out again from where it
  * changed (EventActivityWorkoutsChanged). Workouts do not overlap: starting one ends the one running, and a change or
  * an addition that would make two overlap is refused.
- * Kept in the preferences (StringNonKey.ActivityWorkout) as [encode] writes it. Before the list the preferences held
- * the last workout alone, which [decode] reads as a list of one.
+ * Kept in the preferences ([StringNonKey.ActivityWorkout]) as [encode] writes it, and changed there through [update].
+ * Before the list the preferences held the last workout alone, which [decode] reads as a list of one.
  */
 data class ActivityWorkouts(val workouts: List<ActivityWorkout>) {
 
@@ -33,15 +36,16 @@ data class ActivityWorkouts(val workouts: List<ActivityWorkout>) {
 
     /**
      * Why [old] cannot be changed to [new] at [now], or [new] added when [old] is null; null if it can be: [new] must be a
-     * workout ([ActivityWorkout.valid]), start no later than [now] and no earlier than [KEEP_MS] before it, and overlap no
-     * other workout. Its end may lie ahead, as for one still running, or one ended too soon or added late that is still
-     * going on.
+     * workout ([ActivityWorkout.valid]), start no later than [now], and overlap no other workout. Nor may it start more
+     * than [KEEP_MS] before [now], where the curve keeps nothing to work out again from, unless it starts where [old] did
+     * or later: a workout listed ([recent]) that started before then can still be changed, but not moved further back.
+     * Its end may lie ahead, as for one still running, or one ended too soon or added late that is still going on.
      */
     fun refusal(old: ActivityWorkout?, new: ActivityWorkout, now: Long): Refusal? = when {
         old != null && old !in workouts                                  -> Refusal.NOT_FOUND
         !new.valid()                                                     -> Refusal.INVALID
         new.start > now                                                  -> Refusal.IN_FUTURE
-        new.start < now - KEEP_MS                                        -> Refusal.TOO_OLD
+        new.start < now - KEEP_MS && (old == null || new.start < old.start) -> Refusal.TOO_OLD
         workouts.any { it != old && it.start < new.end && new.start < it.end } -> Refusal.OVERLAPS
         else                                                             -> null
     }
@@ -67,6 +71,19 @@ data class ActivityWorkouts(val workouts: List<ActivityWorkout>) {
 
         /** Two days, as long as the activity curve's histories keep theirs. */
         const val KEEP_MS = ActivityCurveHistory.KEEP_MS
+
+        /** Held while the stored list is read, changed and written back ([update]). */
+        private val storeLock = Any()
+
+        /**
+         * The stored list read, changed by [change] and written back, under one lock, so that changes made at the same
+         * time (an automation action and the Workouts tab) cannot write over each other. Returns the list stored, or null
+         * if [change] gave none, and then nothing is written.
+         */
+        fun update(preferences: Preferences, change: (ActivityWorkouts) -> ActivityWorkouts?): ActivityWorkouts? =
+            synchronized(storeLock) {
+                change(decode(preferences.get(StringNonKey.ActivityWorkout)))?.also { preferences.put(StringNonKey.ActivityWorkout, it.encode()) }
+            }
 
         /**
          * [encode]'s string back, oldest first, leaving out what is malformed. The single workout the preferences held

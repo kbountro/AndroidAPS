@@ -1,8 +1,17 @@
 package app.aaps.core.interfaces.aps
 
 import app.aaps.core.interfaces.aps.ActivityWorkouts.Refusal
+import app.aaps.core.keys.StringNonKey
+import app.aaps.core.keys.interfaces.Preferences
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class ActivityWorkoutsTest {
 
@@ -105,6 +114,54 @@ class ActivityWorkoutsTest {
         assertThat(list.added(forgotten.copy(end = noon.start + min), now)).isNull()
         assertThat(list.added(noon, now)).isNull()                                  // nor twice the same
         assertThat(list.added(goingOn, now)).isNull()                               // nor beside the one running
+    }
+
+    @Test
+    fun oneListedThatStartedBeforeTheTwoDaysCanStillBeChangedButNotMovedBack() {
+        val edge = ActivityWorkout(now - ActivityWorkouts.KEEP_MS - hour, now - ActivityWorkouts.KEEP_MS + hour, 1.0)
+        val withEdge = ActivityWorkouts(listOf(edge) + list.workouts)
+        assertThat(withEdge.recent(now)).contains(edge)
+        // its intensity, its end, a later start: the curve works out again what it still keeps of it
+        assertThat(withEdge.refusal(edge, edge.copy(intensity = 1.4), now)).isNull()
+        assertThat(withEdge.changed(edge, edge.copy(intensity = 1.4), now)!!.workouts.first()).isEqualTo(edge.copy(intensity = 1.4))
+        assertThat(withEdge.refusal(edge, edge.copy(end = edge.end + hour), now)).isNull()
+        assertThat(withEdge.refusal(edge, edge.copy(start = edge.start + 30 * min), now)).isNull()
+        // but it is not moved further back, nor is one added there
+        assertThat(withEdge.refusal(edge, edge.copy(start = edge.start - min), now)).isEqualTo(Refusal.TOO_OLD)
+        assertThat(withEdge.refusal(null, ActivityWorkout(edge.start - 2 * hour, edge.start - hour, 1.0), now)).isEqualTo(Refusal.TOO_OLD)
+    }
+
+    @Test
+    fun updateStoresWhatTheChangeGivesAndNothingIfItGivesNone() {
+        var stored = list.encode()
+        val preferences: Preferences = mock()
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenAnswer { stored }
+        assertThat(ActivityWorkouts.update(preferences) { it.removed(ActivityWorkout(now - 20 * hour, now - 19 * hour, 1.0)) }).isNull()
+        verify(preferences, never()).put(eq(StringNonKey.ActivityWorkout), any<String>())
+        doAnswer { stored = it.getArgument(1); Unit }.whenever(preferences).put(eq(StringNonKey.ActivityWorkout), any<String>())
+        assertThat(ActivityWorkouts.update(preferences) { it.removed(noon) }!!.workouts).containsExactly(morning, running).inOrder()
+        assertThat(ActivityWorkouts.decode(stored).workouts).containsExactly(morning, running).inOrder()
+    }
+
+    @Test
+    fun changesMadeAtTheSameTimeDoNotWriteOverEachOther() {
+        // the automation's actions and the Workouts tab, each adding workouts of its own to the stored list at once
+        var stored = ""
+        val preferences: Preferences = mock()
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenAnswer { stored }
+        doAnswer { stored = it.getArgument(1); Unit }.whenever(preferences).put(eq(StringNonKey.ActivityWorkout), any<String>())
+        val each = 300
+        val threads = (0..1).map { t ->
+            Thread {
+                for (i in 0 until each) {
+                    val start = now - (2 * i + t + 1) * min
+                    ActivityWorkouts.update(preferences) { ActivityWorkouts(it.workouts + ActivityWorkout(start, start + min / 2, 1.0)) }
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertThat(ActivityWorkouts.decode(stored).workouts).hasSize(2 * each)
     }
 
     @Test

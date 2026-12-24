@@ -731,6 +731,51 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun aLoopRunWhileTheStepsAreReadKeepsItsStepsWhenTheCurveIsWorkedOutAgain() {
+        stubActivitySettings(1.0, 1.0)
+        StepService.clear()
+        val min = 60_000L
+        val t0 = 1_700_000_100_000L / 300_000L * 300_000L
+        val m0 = StepService.minuteAt(t0)
+        val workout = ActivityWorkout(t0 + 10 * min, t0 + 20 * min, 1.0)
+        // the loop's runs every 5 minutes, each bringing the pools up to the minute before its own
+        fun runsWith(steps: List<Pair<Long, Int>>, vararg workouts: ActivityWorkout): List<ActivityCurveRuns.Run> {
+            val marked = workouts.map { ActivityCurve.Workout(StepService.minuteAt(it.start) until StepService.minuteAt(it.end), it.intensity) }
+            var last = m0
+            var pools = ActivityCurve.State()
+            return (1..7).map { k ->
+                val time = t0 + k * 300_000L
+                val (l, p) = ActivityCurve.advance(last, pools, StepService.minuteAt(time), steps, 8.0, marked)
+                last = l
+                pools = p
+                ActivityCurveRuns.Run(time, pools, 1.0, last)
+            }
+        }
+        // six runs recorded before the workout was added, with no steps
+        val before = runsWith(emptyList()).take(6)
+        before.forEach { openAPSAutoISFPlugin.activityCurveRuns.record(it) }
+        var state = ActivityCurve.encode(before.last().minute, before.last().pools)
+        whenever(preferences.get(StringNonKey.ActivityCurveState)).thenAnswer { state }
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkouts(listOf(workout)).encode())
+        // while the rework reads the step counts in the database, the watch sends a walk of five minutes, and a loop run
+        // brings the curve up to it and records its run
+        val walk = (m0 + 30..m0 + 34).map { it to 100 }
+        val expected = runsWith(walk, workout)
+        whenever(persistenceLayer.getStepsCountFromTimeToTime(any(), any())).thenAnswer {
+            StepService.recordWatchMinutes(m0 + 34, List(5) { 100 })
+            openAPSAutoISFPlugin.activityCurveRuns.record(expected.last())
+            state = ActivityCurve.encode(expected.last().minute, expected.last().pools)
+            emptyList<SC>()
+        }
+        openAPSAutoISFPlugin.reworkActivityFrom(workout.start)
+        // that run, and the curve the loop's next run takes up, keep the walk rather than five minutes without steps
+        assertThat(openAPSAutoISFPlugin.activityCurveRuns.runs()).isEqualTo(expected)
+        assertThat(expected.last().pools).isNotEqualTo(runsWith(emptyList(), workout).last().pools)
+        verify(preferences).put(StringNonKey.ActivityCurveState, ActivityCurve.encode(expected.last().minute, expected.last().pools))
+        StepService.clear()
+    }
+
+    @Test
     fun withNoRunsRecordedThereIsNothingToWorkOutAgain() {
         stubActivitySettings(1.0, 1.0)
         val recalculations = ArrayList<Long>()

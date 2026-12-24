@@ -945,10 +945,11 @@ The workouts of the last two days are listed in the Treatments screen (Workouts 
 Tapping one changes its start, its duration and its intensity, or removes it, and "Add a forgotten
 workout" adds one that was never marked (by default 90 minutes at intensity 1, ending about now, to be
 set to when it was). One still going on can be added too: it then runs on to its end as if started at
-the time it was put, and "End workout" ends it. A workout cannot start in the future or more than two days ago, nor overlap
-another; such a change or addition is refused with the reason. Unlike a weight, a workout changes the
-pools themselves, so the curve is run again: from the last loop run recorded before the earlier of the
-old and the new start (an added workout's own), whose pools the change cannot have
+the time it was put, and "End workout" ends it. A workout cannot start in the future, nor be added or
+moved back to more than two days ago (one listed that started before then can still be changed), nor
+overlap another; such a change or addition is refused with the reason. Unlike a weight, a workout
+changes the pools themselves, so the curve is run again: from the last loop run recorded before the
+earlier of the old and the new start (an added workout's own), whose pools the change cannot have
 touched, through every run after it, with the workouts as they are now and the steps the loop counted.
 Each run records the minute its pools were brought up to (the loop waits up to 10 minutes for the
 watch's steps), so the rerun stops at each run where the loop did, and a change with nothing else
