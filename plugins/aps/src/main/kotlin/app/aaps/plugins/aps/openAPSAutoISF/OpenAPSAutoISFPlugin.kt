@@ -27,7 +27,7 @@ import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
-import app.aaps.core.interfaces.aps.ActivityWorkout
+import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.DuraIsfStart
@@ -59,6 +59,7 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAPSCalculationFinished
+import app.aaps.core.interfaces.rx.events.EventActivityWorkoutsChanged
 import app.aaps.core.interfaces.rx.events.EventNewHistoryData
 import app.aaps.core.interfaces.rx.events.EventPreferenceChange
 import app.aaps.core.interfaces.rx.weardata.EventData
@@ -165,6 +166,15 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         private set
 
     /**
+     * How many times the curve has been worked out again after a workout changed ([reworkActivityFrom]), and how many
+     * times it had been when the latest activity monitor run brought the pools up to date: a loop run that sees the two
+     * differ when it records has the pools of a curve that has since been worked out again, and has its own run worked
+     * out again too. Both under [activityHistoryLock].
+     */
+    private var curveReworks = 0L
+    private var curveReworksAtMonitor = 0L
+
+    /**
      * The effort part's uptake now and each minute ahead if the activity stopped now (ActivityCurve.effortForecast), mg/dL
      * per hour, as the latest activity monitor run worked it out for the loop to count; null where the monitor set
      * nothing (switched off, or a high temp target).
@@ -249,6 +259,11 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                                it.isChanged(DoubleKey.InsulinTrafficJamCgmLag.key)
                            ) recomputeActivityHistory()
                        }, { aapsLogger.error(LTag.APS, "Activity curve settings", it) })
+        // A workout marked by hand was changed or removed afterwards: the curve is worked out again from there
+        activitySettingsDisposable += rxBus
+            .toObservable(EventActivityWorkoutsChanged::class.java)
+            .observeOn(aapsSchedulers.io)
+            .subscribe({ reworkActivityFrom(it.from) }, { aapsLogger.error(LTag.APS, "Activity workouts", it) })
         var count = 0
         val apsResults = persistenceLayer.getApsResults(dateUtil.now() - T.days(1).msecs(), dateUtil.now())
         apsResults.forEach {
@@ -700,7 +715,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             (((oapsProfile.exercise_mode || oapsProfile.high_temptarget_raises_sensitivity) && ttTarget > normalTarget) ||
                 (oapsProfile.low_temptarget_lowers_sensitivity && ttTarget < normalTarget))
         val activityApplied = (stepActivityDetected || stepInactivityDetected) && !tempTargetSetsRatio
-        synchronized(activityHistoryLock) {
+        val reworkedMeanwhile = synchronized(activityHistoryLock) {
             // and what the activity curve gave, so that both can be worked out again when its settings change
             lastCurveRun?.let { activityCurveRuns.record(it.copy(time = now, otherwise = if (tempTargetSetsRatio) null else it.otherwise)) }
             activityMultiplierHistory.record(now, if (activityApplied) activityRatio else 1.0)
@@ -710,7 +725,10 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             // muscle was taking up then beside it: the graph draws both, and the gap is the CGM lag's own content
             val counted = if (tempTargetSetsRatio) 0.0 else effortForecast?.get(0) ?: 0.0
             activityEffortHistory.record(now, counted, if (tempTargetSetsRatio) 0.0 else lastEffortInBlood)
+            curveReworks != curveReworksAtMonitor
         }
+        // a workout changed while this run was under way: its pools are from before the change, and are worked out again
+        if (reworkedMeanwhile) reworkActivityFrom(now)
         autoIsfValues.timestamp = now
         //aapsLogger.debug(LTag.APS, "autoIsfValues to write contains: $autoIsfValues")
         disposable += persistenceLayer.insertOrUpdateAutoIsfValues(autoIsfValues).subscribe()
@@ -840,21 +858,28 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // The watch sends its last completed minutes every 40 seconds: wait for them, for at most WATCH_WAIT_MINUTES.
         val horizon = if (!fromWatch) currentMinute
         else min(currentMinute, max(StepService.latestWatchMinute()?.plus(1) ?: Long.MIN_VALUE, currentMinute - StepService.WATCH_WAIT_MINUTES))
-        val stored = ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))
-            ?: ((horizon - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
-        val storedMinute = if (stored.first >= currentMinute) currentMinute - 1 else stored.first // should the clock go back, carry on from now
-        val minutes = StepService.completedMinutesAfter(ActivityCurve.neededAfter(storedMinute), fromWatch)
-        // A workout marked by hand (automation "Start workout"): its minutes count at its intensity at least.
-        val workout = ActivityWorkout.decode(preferences.get(StringNonKey.ActivityWorkout))
-        val workoutMinutes = workout?.let { StepService.minuteAt(it.start) until StepService.minuteAt(it.end) } ?: LongRange.EMPTY
         // The steps are counted as they are taken, but the glucose they take up reaches the sensor a CGM lag later: the
         // curve carries the same stage the insulin model puts on its own activity, with the same setting, so that the
         // uptake the loop counts stands beside the deviations in time. A change of the setting re-converges within an
         // hour of runs; the two days already recorded keep the lag they were worked out with.
         val cgmLag = preferences.get(DoubleKey.InsulinTrafficJamCgmLag).coerceIn(0.0, 30.0)
-        val (lastMinute, pools) =
-            ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, cgmLag, workoutMinutes, workout?.intensity ?: 0.0)
-        preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(lastMinute, pools))
+        // Under the lock, so that a workout changed meanwhile ([reworkActivityFrom]) is worked out either before this or
+        // after it, and never written over. The workouts marked by hand (automation "Start workout", changed afterwards
+        // in Treatments) are read under it too: their minutes count at their intensity at least.
+        val (minutes, workouts, advanced) = synchronized(activityHistoryLock) {
+            val workouts = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout))
+            val stored = ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))
+                ?: ((horizon - 1 - StepService.MINUTES_TO_KEEP) to ActivityCurve.State())
+            val storedMinute = if (stored.first >= currentMinute) currentMinute - 1 else stored.first // should the clock go back, carry on from now
+            val minutes = StepService.completedMinutesAfter(ActivityCurve.neededAfter(storedMinute), fromWatch)
+            val advanced = ActivityCurve.advance(storedMinute, stored.second, horizon, minutes, cgmLag, curveWorkouts(workouts))
+            preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(advanced.first, advanced.second))
+            curveReworksAtMonitor = curveReworks
+            Triple(minutes, workouts, advanced)
+        }
+        val (lastMinute, pools) = advanced
+        val curveWorkouts = curveWorkouts(workouts)
+        val running = workouts.runningAt(dateUtil.now())
         val settings = activitySettings()
         val activityEffortWeight = settings.fastWeight
         val activityRecoveryWeight = settings.lateWeight
@@ -864,9 +889,9 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         // (EffortAccounting). The last minutes' steps still count in the 5-minute averages ahead, and the effort is taken
         // to carry on: for what is left of a workout marked by hand, which states its own end, else for the setting's
         // minutes (ActivityCurve.effortForecast).
-        val pending = ActivityCurve.pendingIntensities(lastMinute, minutes, workoutMinutes, workout?.intensity ?: 0.0)
+        val pending = ActivityCurve.pendingIntensities(lastMinute, minutes, curveWorkouts)
         val carryOnSetting = preferences.get(IntKey.ActivityEffortCarryOn)
-        val workoutLeft = workout?.takeIf { it.isRunning(dateUtil.now()) }?.let { ((it.end - dateUtil.now()) / 60_000L).toInt() }
+        val workoutLeft = running?.let { ((it.end - dateUtil.now()) / 60_000L).toInt() }
         val carryOn = (workoutLeft ?: carryOnSetting).coerceIn(0, ActivityCurve.CARRY_ON_MAX_MINUTES)
         val effortForecast = ActivityCurve.effortForecast(pools, pending, activityEffortWeight, cgmLag, carryOn)
         val effortUptake = effortForecast[0]                                        // what the CGM shows, which the loop counts
@@ -884,8 +909,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
             StepService.Sensing.REFUSED       -> "phone step counter off: Android refused it"
             StepService.Sensing.NOT_STARTED   -> "phone step counter not started"
         }
-        val workoutLog = if (workout?.isRunning(System.currentTimeMillis()) == true)
-            ", workout at intensity ${round(workout.intensity, 1)} until ${dateUtil.timeString(workout.end)}" else ""
+        val workoutLog = running?.let { ", workout at intensity ${round(it.intensity, 1)} until ${dateUtil.timeString(it.end)}" } ?: ""
         // The share of the muscle's uptake the liver makes up for in a hard workout, while it lasts.
         val adrenalineLog = if (pools.adrenaline >= 0.005) ", liver makes up ${(pools.adrenaline * 100).roundToInt()}% of the uptake" else ""
         val curveLog = " (effort ${round(effortUptake, 1)} of ${round(effortInBlood, 1)} mg/dL/h shown, ${round(effortToCome, 1)} mg/dL to come over ${carryOn}+ min, recovery ${round(curveRecoveryPart, 2)}$adrenalineLog, $stepsLog$workoutLog$backfillLog)"
@@ -945,7 +969,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         activityEffortHistory.forecast =
             lastEffortForecast?.let { ActivityEffortHistory.Forecast(dateUtil.now(), it, EffortAccounting.toCome(it)) }
         // for the loop run to record, so that its ratios and uptake can be worked out again when a weight or the floor changes
-        lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, otherwise)
+        lastCurveRun = ActivityCurveRuns.Run(dateUtil.now(), pools, otherwise, lastMinute)
         consoleLog.add(
             when {
                 !activityDetection                       -> "Activity monitor disabled in settings$curveLog"
@@ -1011,6 +1035,101 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
     }
 
     /**
+     * Works the activity curve out again from [from] on, after a workout marked by hand was changed or removed there
+     * (EventActivityWorkoutsChanged): from the last loop run recorded before then ([activityCurveRuns]), whose pools the
+     * change leaves as they were, through every run after it and on to the minute the loop has brought the curve up to,
+     * with the workouts as they are now and the steps as [stepMinutes] has them. The runs get their new pools, and the
+     * histories worked out from them their new basal ratios, ISF ratios and uptake, as when a weight changes
+     * ([recomputeActivityHistory]); the loop's next run takes the curve up from its new pools, and the insulin on board
+     * and the deviations are worked out again from the first run that changed, unless none did. A change before the first
+     * run recorded is worked out from that run on.
+     */
+    internal fun reworkActivityFrom(from: Long) {
+        val settings = activitySettings()
+        val cgmLag = preferences.get(DoubleKey.InsulinTrafficJamCgmLag).coerceIn(0.0, 30.0)
+        val fromWatch = !preferences.get(BooleanKey.ActivityMonitorShowStepsFromSmartphone)
+        val recorded = activityCurveRuns.runs()
+        if (recorded.isEmpty()) return
+        val start = recorded[max(0, recorded.indexOfLast { it.time < from })]
+        // the steps, read before the lock is taken, since they may come from the database
+        val minutes = stepMinutes(ActivityCurve.neededAfter(start.minute) + 1, fromWatch)
+        val firstChanged = synchronized(activityHistoryLock) {
+            curveReworks++
+            val workouts = curveWorkouts(ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout)))
+            // the runs as they are now: a loop run may have recorded one since they were read
+            val after = activityCurveRuns.runs().filter { it.time > start.time }
+            var lastMinute = start.minute
+            var pools = start.pools
+            val reworked = after.map { run ->
+                val advanced = ActivityCurve.advance(lastMinute, pools, run.minute + 1, minutes, cgmLag, workouts)
+                lastMinute = advanced.first
+                pools = advanced.second
+                run.copy(pools = pools, minute = lastMinute)
+            }
+            // and on to the minute the loop has brought the curve up to, which its next run takes up from
+            ActivityCurve.decode(preferences.get(StringNonKey.ActivityCurveState))?.let { (stateMinute, _) ->
+                if (stateMinute > start.minute) {
+                    val advanced = ActivityCurve.advance(lastMinute, pools, stateMinute + 1, minutes, cgmLag, workouts)
+                    preferences.put(StringNonKey.ActivityCurveState, ActivityCurve.encode(advanced.first, advanced.second))
+                }
+            }
+            // a change the runs do not feel (the part of a running workout still ahead) leaves the histories as they are
+            if (reworked.isEmpty() || reworked == after) return@synchronized null
+            activityCurveRuns.replace(reworked)
+            val ratios = reworked.map { it.time to ActivityCurve.applied(it.pools, it.otherwise, settings) }
+            activityMultiplierHistory.replace(ratios)
+            activityCurveHistory.replace(ratios.map { (time, ratio) -> ActivityCurveHistory.Entry(time, ratio) })
+            activityEffortHistory.replace(
+                reworked.map {
+                    ActivityEffortHistory.Entry(
+                        it.time, ActivityCurve.appliedEffort(it.pools, it.otherwise, settings),
+                        ActivityCurve.appliedInBlood(it.pools, it.otherwise, settings)
+                    )
+                }
+            )
+            reworked.first().time
+        } ?: return
+        aapsLogger.debug(LTag.APS, "Activity curve worked out again from ${dateUtil.dateAndTimeString(firstChanged)} for a changed workout")
+        rxBus.send(EventNewHistoryData(firstChanged, false))
+    }
+
+    /** The workouts marked by hand as the activity curve counts them, in its minutes. */
+    private fun curveWorkouts(workouts: ActivityWorkouts): List<ActivityCurve.Workout> =
+        workouts.workouts.map { ActivityCurve.Workout(StepService.minuteAt(it.start) until StepService.minuteAt(it.end), it.intensity) }
+
+    /**
+     * The minutes with steps from [first] on, as (minute, steps), oldest first: those the loop counted, as long as
+     * StepService still holds them (in memory, since the app started), and before that the step counts in the database,
+     * spread over their minutes as for the two days before the loop's own records ([spreadOverMinutes]).
+     */
+    private fun stepMinutes(first: Long, fromWatch: Boolean): List<Pair<Long, Int>> {
+        val held = StepService.completedMinutesAfter(first - 1, fromWatch)
+        val heldFrom = StepService.firstMinute(fromWatch) ?: StepService.currentMinute()
+        if (heldFrom <= first) return held
+        val counted = spreadOverMinutes(persistenceLayer.getStepsCountFromTimeToTime((first - 10) * 60_000L, (heldFrom + 10) * 60_000L))
+            .filter { it.first in first until heldFrom }
+        return counted + held.filter { it.first >= heldFrom }
+    }
+
+    /**
+     * The minutes with steps that the step counts in the database tell, as (minute, steps), oldest first. Each record holds
+     * the count of the 5-minute block before the one it was taken in, spread evenly over its minutes. The blocks are
+     * centred on the 5-minute marks, in StepService and in the watch app alike: block k covers the minutes 5k - 2 to 5k + 2.
+     */
+    private fun spreadOverMinutes(counts: List<SC>): List<Pair<Long, Int>> {
+        val fiveMinutes = 5 * 60 * 1000L
+        val blocks = HashMap<Long, Int>()
+        for (stepsCount in counts) {
+            val block = (stepsCount.timestamp / fiveMinutes.toDouble()).roundToLong() - 1
+            blocks[block] = max(blocks[block] ?: 0, stepsCount.steps5min)
+        }
+        return blocks.entries.sortedBy { it.key }.flatMap { (block, steps) ->
+            val perMinute = (steps / 5.0).roundToInt()
+            (5 * block - 2..5 * block + 2).map { it to perMinute }
+        }.filter { it.second > 0 }
+    }
+
+    /**
      * Fills in the two days before the first loop run that recorded them: the runs the activity ratios are worked out
      * again from ([activityCurveRuns]), the Physical activity graph's history of the ISF ratio (ActivityCurveHistory) and
      * the uptake the deviations take off (ActivityEffortHistory).
@@ -1048,18 +1167,8 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
         val until = maxOf(isfUntil, runsUntil, effortUntil)
         if (until - from < fiveMinutes) return ", two days already recorded"
         val warmUp = 24 * 60 * 60 * 1000L
-        // Each record holds the count of the 5-minute block before the one it was taken in. The blocks are centred on the
-        // 5-minute marks, in StepService and in the watch app alike: block k covers the minutes 5k - 2 to 5k + 2.
-        val blocks = HashMap<Long, Int>()
         val counts = persistenceLayer.getStepsCountFromTimeToTime(from - warmUp, until)
-        for (stepsCount in counts) {
-            val block = (stepsCount.timestamp / fiveMinutes.toDouble()).roundToLong() - 1
-            blocks[block] = max(blocks[block] ?: 0, stepsCount.steps5min)
-        }
-        val minutes = blocks.entries.sortedBy { it.key }.flatMap { (block, steps) ->
-            val perMinute = (steps / 5.0).roundToInt()
-            (5 * block - 2..5 * block + 2).map { it to perMinute }
-        }.filter { it.second > 0 }
+        val minutes = spreadOverMinutes(counts)
         val monitorOn = preferences.get(BooleanKey.ApsActivityDetection)
         val runs = ArrayList<ActivityCurveRuns.Run>()
         val entries = ArrayList<ActivityCurveHistory.Entry>()
@@ -1089,7 +1198,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
                 isfRecorded[recorded].isfRatio
             }
             if (time < runsUntil) {
-                runs.add(ActivityCurveRuns.Run(time, pools, otherwise))
+                runs.add(ActivityCurveRuns.Run(time, pools, otherwise, lastMinute))
                 // the basal rate the body needed in that slot, for the insulin engine to count the delivered basal against
                 multipliers.add(time to applied)
             }

@@ -316,18 +316,21 @@ internal object ActivityCurve {
      */
     fun neededAfter(lastMinute: Long): Long = lastMinute - (SMOOTHING_MINUTES - 1)
 
+    /** A workout marked by hand as the curve counts it: each of its [minutes] at [intensity] at least. */
+    data class Workout(val minutes: LongRange, val intensity: Double)
+
     /**
      * Brings [state], last updated through minute [lastMinute], up to the minute before [currentMinute] (the last
      * complete one) from [minutes]: the completed minutes that have steps, as (minute, steps), from the minute after
      * [neededAfter] on. Minutes that are missing (no steps, or from before the app was running) count as no steps, except
-     * the minutes of a workout marked by hand, [workout], which count at [workoutIntensity] at least. Each minute moves
-     * the pools at the average intensity of its [SMOOTHING_MINUTES] minutes; minutes already counted are not counted
-     * again, but still take part in the averages after them. The adrenaline share moves toward [adrenalineShare] of
-     * [workoutIntensity] in the workout's minutes and toward 0 in all others. Returns the new last minute and pools.
+     * the minutes of the workouts marked by hand, [workouts], which count at their intensity at least (at the highest of
+     * them, should two overlap). Each minute moves the pools at the average intensity of its [SMOOTHING_MINUTES] minutes;
+     * minutes already counted are not counted again, but still take part in the averages after them. The adrenaline
+     * share moves toward [adrenalineShare] of the workout's intensity in a workout's minutes and toward 0 in all others.
+     * Returns the new last minute and pools.
      */
     fun advance(
-        lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>,
-        cgmLag: Double, workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
+        lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>, cgmLag: Double, workouts: List<Workout>
     ): Pair<Long, State> {
         val target = currentMinute - 1
         if (target <= lastMinute) return lastMinute to state
@@ -338,26 +341,33 @@ internal object ActivityCurve {
             val u = intensity(n.toDouble())
             if (u > 0.0) own[minute] = u
         }
-        if (workoutIntensity > 0.0)
-            for (minute in max(workout.first, neededAfter(lastMinute) + 1)..min(workout.last, target))
-                own[minute] = max(own[minute] ?: 0.0, min(MAX_INTENSITY, workoutIntensity))
+        val counted = workouts.filter { it.intensity > 0.0 }
+        for (workout in counted)
+            for (minute in max(workout.minutes.first, neededAfter(lastMinute) + 1)..min(workout.minutes.last, target))
+                own[minute] = max(own[minute] ?: 0.0, min(MAX_INTENSITY, workout.intensity))
         // the minutes to count whose average is above 0: each minute with an intensity and the ones after it in reach
         val moving = sortedSetOf<Long>()
         for (minute in own.keys)
             for (k in 0 until SMOOTHING_MINUTES) if (minute + k in (lastMinute + 1)..target) moving.add(minute + k)
-        val workoutAdrenaline = adrenalineShare(workoutIntensity)
         var at = lastMinute
         var pools = state
         for (minute in moving) {
             var sum = 0.0
             for (k in 0 until SMOOTHING_MINUTES) sum += own[minute - k] ?: 0.0
-            val adrenalineTarget = if (minute in workout) workoutAdrenaline else 0.0
+            val adrenalineTarget = counted.filter { minute in it.minutes }.maxOfOrNull { adrenalineShare(it.intensity) } ?: 0.0
             // the minutes in between count nothing
             pools = step(rest(pools, minute - at - 1, cgmLag), sum / SMOOTHING_MINUTES, adrenalineTarget, cgmLag)
             at = minute
         }
         return target to rest(pools, target - at, cgmLag)
     }
+
+    /** [advance] with one workout marked by hand, [workout], at [workoutIntensity]; none when that is 0. */
+    fun advance(
+        lastMinute: Long, state: State, currentMinute: Long, minutes: List<Pair<Long, Int>>,
+        cgmLag: Double, workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
+    ): Pair<Long, State> =
+        advance(lastMinute, state, currentMinute, minutes, cgmLag, listOf(Workout(workout, workoutIntensity)))
 
     /**
      * The effort part: the working muscle's insulin-free glucose uptake, mg/dL per hour, fastWeight *
@@ -376,21 +386,26 @@ internal object ActivityCurve {
     /**
      * The intensities of the [SMOOTHING_MINUTES] - 1 minutes through [lastMinute], oldest first, which still count in
      * the averages of the minutes after it: from [minutes], the completed minutes that have steps, as (minute, steps), and
-     * the minutes of a workout marked by hand, [workout], at [workoutIntensity] at least, as [advance] counts them.
+     * the minutes of the workouts marked by hand, [workouts], at their intensity at least, as [advance] counts them.
      */
-    fun pendingIntensities(
-        lastMinute: Long, minutes: List<Pair<Long, Int>>, workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
-    ): DoubleArray {
+    fun pendingIntensities(lastMinute: Long, minutes: List<Pair<Long, Int>>, workouts: List<Workout>): DoubleArray {
         val first = lastMinute - (SMOOTHING_MINUTES - 2)
         val own = DoubleArray(SMOOTHING_MINUTES - 1)
         for ((minute, n) in minutes) if (minute in first..lastMinute) own[(minute - first).toInt()] = intensity(n.toDouble())
-        if (workoutIntensity > 0.0)
-            for (minute in max(workout.first, first)..min(workout.last, lastMinute)) {
+        for (workout in workouts) {
+            if (!(workout.intensity > 0.0)) continue
+            for (minute in max(workout.minutes.first, first)..min(workout.minutes.last, lastMinute)) {
                 val i = (minute - first).toInt()
-                own[i] = max(own[i], min(MAX_INTENSITY, workoutIntensity))
+                own[i] = max(own[i], min(MAX_INTENSITY, workout.intensity))
             }
+        }
         return own
     }
+
+    /** [pendingIntensities] with one workout marked by hand, [workout], at [workoutIntensity]; none when that is 0. */
+    fun pendingIntensities(
+        lastMinute: Long, minutes: List<Pair<Long, Int>>, workout: LongRange = LongRange.EMPTY, workoutIntensity: Double = 0.0
+    ): DoubleArray = pendingIntensities(lastMinute, minutes, listOf(Workout(workout, workoutIntensity)))
 
     /**
      * The effort part's uptake as the CGM shows it ([effortSeen]), mg/dL per hour, now (index 0, from [state]) and each

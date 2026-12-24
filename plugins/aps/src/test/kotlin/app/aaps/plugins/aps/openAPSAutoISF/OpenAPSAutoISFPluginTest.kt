@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.aps.ActivityCurveHistory
 import app.aaps.core.interfaces.aps.ActivityEffortHistory
 import app.aaps.core.interfaces.aps.ActivityMultiplierHistory
 import app.aaps.core.interfaces.aps.ActivityWorkout
+import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.aps.GlucoseStatusAutoIsf
 import app.aaps.core.interfaces.aps.OapsProfileAutoIsf
 import app.aaps.core.interfaces.aps.SickDays
@@ -662,6 +663,71 @@ class OpenAPSAutoISFPluginTest : TestBaseWithProfile() {
         openAPSAutoISFPlugin.onStop()
         rxBus.send(EventPreferenceChange(DoubleKey.InsulinTrafficJamCgmLag.key))
         verify(activityMultiplierHistory, times(3)).replace(any())
+    }
+
+    @Test
+    fun aChangedWorkoutWorksThePoolsOutAgainFromTheRunBeforeIt() {
+        stubActivitySettings(1.0, 1.0)
+        StepService.clear()
+        val min = 60_000L
+        val t0 = 1_700_000_100_000L / 300_000L * 300_000L
+        // a short workout early on, then a gym session marked from 40 to 100 minutes after t0 at intensity 1
+        val early = ActivityWorkout(t0 + 5 * min, t0 + 15 * min, 1.0)
+        val gym = ActivityWorkout(t0 + 40 * min, t0 + 100 * min, 1.0)
+        // the loop's runs every 5 minutes for 3 hours, each bringing the pools up to the minute before its own
+        fun runsWith(vararg workouts: ActivityWorkout): List<ActivityCurveRuns.Run> {
+            val marked = workouts.map { ActivityCurve.Workout(StepService.minuteAt(it.start) until StepService.minuteAt(it.end), it.intensity) }
+            var last = StepService.minuteAt(t0)
+            var pools = ActivityCurve.State()
+            return (1..36).map { k ->
+                val time = t0 + k * 300_000L
+                val (l, p) = ActivityCurve.advance(last, pools, StepService.minuteAt(time), emptyList(), 8.0, marked)
+                last = l
+                pools = p
+                ActivityCurveRuns.Run(time, pools, 1.0, last)
+            }
+        }
+        val recorded = runsWith(early, gym)
+        recorded.forEach { openAPSAutoISFPlugin.activityCurveRuns.record(it) }
+        val stateMinute = recorded.last().minute
+        whenever(preferences.get(StringNonKey.ActivityCurveState)).thenReturn(ActivityCurve.encode(stateMinute, recorded.last().pools))
+        val recalculations = ArrayList<Long>()
+        rxBus.toObservable(EventNewHistoryData::class.java).subscribe { recalculations.add(it.oldDataTimestamp) }
+
+        // left as it was, the runs come out as recorded, and there is nothing to work out again
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkouts(listOf(early, gym)).encode())
+        openAPSAutoISFPlugin.reworkActivityFrom(gym.start)
+        assertThat(openAPSAutoISFPlugin.activityCurveRuns.runs()).isEqualTo(recorded)
+        verify(activityMultiplierHistory, never()).replace(any())
+        assertThat(recalculations).isEmpty()
+
+        // the session lasted 30 minutes, and was hard: from the last run before it on, the pools are worked out again with
+        // it as it is now. The runs before it keep theirs, and what they hold carries on, even what could not be worked
+        // out again: the early workout, no longer in the list, stands for steps the loop saw that are gone since.
+        val hard = gym.copy(end = t0 + 70 * min, intensity = 1.6)
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkouts(listOf(hard)).encode())
+        openAPSAutoISFPlugin.reworkActivityFrom(gym.start)
+        val expected = runsWith(early, hard)
+        val runs = openAPSAutoISFPlugin.activityCurveRuns.runs()
+        assertThat(runs).isEqualTo(expected)
+        assertThat(runs.take(8)).isEqualTo(recorded.take(8))                       // the curve up to minute 39
+        for (k in 8 until runs.size) assertThat(runs[k]).isNotEqualTo(recorded[k])  // and from the session on
+        assertThat(runs[11].pools.adrenaline).isGreaterThan(0.0)                     // the hard session's adrenaline
+        assertThat(recorded[11].pools.adrenaline).isEqualTo(0.0)
+        // the histories from the first run after the one it started from: the run at 40 minutes on, after the one at 35
+        val basal = argumentCaptor<List<Pair<Long, Double>>>()
+        val isf = argumentCaptor<List<ActivityCurveHistory.Entry>>()
+        val effort = argumentCaptor<List<ActivityEffortHistory.Entry>>()
+        verify(activityMultiplierHistory).replace(basal.capture())
+        verify(activityCurveHistory).replace(isf.capture())
+        verify(activityEffortHistory).replace(effort.capture())
+        val settings = openAPSAutoISFPlugin.activitySettings()
+        assertThat(basal.firstValue).isEqualTo(expected.drop(7).map { it.time to ActivityCurve.applied(it.pools, it.otherwise, settings) })
+        assertThat(isf.firstValue.map { it.time }).isEqualTo(expected.drop(7).map { it.time })
+        assertThat(effort.firstValue.map { it.uptake }).isEqualTo(expected.drop(7).map { ActivityCurve.appliedEffort(it.pools, it.otherwise, settings) })
+        // the loop's next run takes the curve up from the new pools, and the insulin on board is worked out again
+        verify(preferences).put(StringNonKey.ActivityCurveState, ActivityCurve.encode(stateMinute, expected.last().pools))
+        assertThat(recalculations).containsExactly(t0 + 40 * min)
     }
 
     @Test

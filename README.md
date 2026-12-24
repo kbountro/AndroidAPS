@@ -734,9 +734,10 @@ each further minute as the late pool saturates: at intensity 1, the late pool at
 is about three fifths of what 90 minutes leave, after 150 minutes about 30% more. Automations set
 up as user actions show as buttons on the home screen, so one press of an automation holding "Start
 workout" alone gives the default workout, and a pair, "Start workout" with a time long enough and "End
-workout", counts the workout as long as it lasts. A workout started again replaces the one running
-(what the curve counted of it stays), and the loop's log names a running workout. It counts from the
-press on: pressed afterwards, it puts the workout later than it was. Its ratio applies on top of
+workout", counts the workout as long as it lasts. A workout started while one runs ends that one
+there (what the curve counted of it stays), and the loop's log names a running workout. It counts from
+the press on; a workout pressed late, or marked with the wrong length or intensity, can be set right
+afterwards (Treatments, Workouts tab: below). Its ratio applies on top of
 whatever a profile switch has set, so an older automation for the same workout should go, and a temp
 target above 99 mg/dL keeps the ratio off while it runs, as for steps (the pools fill all the same).
 
@@ -937,6 +938,26 @@ inactivity's ratio, that; where it applied activity's, 1; where it applied none,
 switched off now or a temp target that switches it off (above 99 mg/dL) or sets the ratio (below 99, if
 a low temp target lowers the sensitivity) was in force then, and 1 otherwise. So a change right after
 the update reworks the whole two days as well.
+
+### A changed workout reworks the curve from where it changed
+
+The workouts of the last two days are listed in the Treatments screen (Workouts tab, newest first).
+Tapping one changes its start, its duration and its intensity, or removes it. A workout cannot start in
+the future or more than two days ago, nor overlap another; such a change is refused with the reason.
+Unlike a weight, a workout changes the pools themselves, so the curve is run again: from the last loop
+run recorded before the earlier of the old and the new start, whose pools the change cannot have
+touched, through every run after it, with the workouts as they are now and the steps the loop counted.
+Each run records the minute its pools were brought up to (the loop waits up to 10 minutes for the
+watch's steps), so the rerun stops at each run where the loop did, and a change with nothing else
+different gives back the runs as recorded. The steps come from the step service where it still holds
+them (in memory, since the app started) and, before that, from the step counts in the database, spread
+evenly over their minutes, which counts stop and go a little lower than the loop did. The runs get their
+new pools; the basal multipliers, the ISF ratios and the uptake are worked out again from them as for a
+changed weight; the loop's next run takes the curve up from its new state; and the insulin on board and
+all that follows from it are calculated again from the first run that changed. A change the runs do not
+feel, such as the part of a running workout still ahead, recalculates nothing. A loop run under way
+during the change is worked out again as soon as it has recorded, so it cannot undo the change. The
+automation actions only start and end a workout now, and so never rework the past.
 
 ### Basal held back is not given back
 

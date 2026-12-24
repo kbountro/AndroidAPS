@@ -444,6 +444,40 @@ class ActivityCurveTest {
     }
 
     @Test
+    fun aListOfOneWorkoutCountsAsTheWorkoutAlone() {
+        val steps = minutes(0, 3) + minutes(110, 10) + minutes(0, 40)
+        val minutes = steps.mapIndexed { i, n -> (i + 1).toLong() to n }.filter { it.second > 0 }
+        val workout = 6L..30L
+        val alone = ActivityCurve.advance(0, State(), steps.size + 1L, minutes, LAG, workout, 1.5)
+        val listed = ActivityCurve.advance(0, State(), steps.size + 1L, minutes, LAG, listOf(ActivityCurve.Workout(workout, 1.5)))
+        assertThat(listed).isEqualTo(alone)
+        assertThat(ActivityCurve.pendingIntensities(20, minutes, listOf(ActivityCurve.Workout(workout, 1.5))).toList())
+            .isEqualTo(ActivityCurve.pendingIntensities(20, minutes, workout, 1.5).toList())
+        // no workout, or one at intensity 0, counts the steps alone
+        val none = ActivityCurve.advance(0, State(), steps.size + 1L, minutes, LAG)
+        assertThat(ActivityCurve.advance(0, State(), steps.size + 1L, minutes, LAG, emptyList())).isEqualTo(none)
+        assertThat(ActivityCurve.advance(0, State(), steps.size + 1L, minutes, LAG, listOf(ActivityCurve.Workout(workout, 0.0)))).isEqualTo(none)
+    }
+
+    @Test
+    fun twoWorkoutsCountEachInItsOwnMinutesAndTheHigherWhereTheyMeet() {
+        val minutes = emptyList<Pair<Long, Int>>()
+        val first = ActivityCurve.Workout(1L..30L, 1.0)
+        val second = ActivityCurve.Workout(61L..90L, 1.6)
+        val (_, both) = ActivityCurve.advance(0, State(), 151, minutes, LAG, listOf(first, second))
+        // the same as the first counted alone up to minute 60, then the second from there on
+        val (mid, firstAlone) = ActivityCurve.advance(0, State(), 61, minutes, LAG, listOf(first))
+        val (_, thenSecond) = ActivityCurve.advance(mid, firstAlone, 151, minutes, LAG, listOf(second))
+        assertThat(both).isEqualTo(thenSecond)
+        // where two meet, each minute counts at the higher of the two, the adrenaline share too
+        val (_, overlapping) = ActivityCurve.advance(0, State(), 91, minutes, LAG, listOf(ActivityCurve.Workout(1L..60L, 1.0), ActivityCurve.Workout(31L..60L, 1.6)))
+        val (_, stepped) = ActivityCurve.advance(0, State(), 91, minutes, LAG, listOf(ActivityCurve.Workout(1L..30L, 1.0), ActivityCurve.Workout(31L..60L, 1.6)))
+        assertThat(overlapping).isEqualTo(stepped)
+        assertThat(ActivityCurve.pendingIntensities(32, minutes, listOf(ActivityCurve.Workout(1L..32L, 1.0), ActivityCurve.Workout(31L..40L, 1.6))).toList())
+            .isEqualTo(listOf(1.0, 1.0, 1.6, 1.6))
+    }
+
+    @Test
     fun theStopNowForecastLeavesWhatThePoolsAndTheSensorStillHold() {
         // 30 minutes at 130 steps/min (intensity 1), then stop: the last 4 minutes still count in the 5-minute averages
         val walked = run(minutes(130, 30)).last()

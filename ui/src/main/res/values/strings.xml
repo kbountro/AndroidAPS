@@ -181,4 +181,23 @@
         <item>Negative only</item>
     </string-array>
 
+
+    <!-- Workouts marked for the activity curve (Treatments, Workouts) -->
+    <string name="workouts">Workouts</string>
+    <string name="workouts_hint">Workouts marked for the activity curve in the last two days. Tap one to change or remove it: the activity curve, its graphs and the IOB are then worked out again.</string>
+    <string name="workouts_item_intensity">intensity %1$s</string>
+    <string name="workouts_item_running">running</string>
+    <string name="workout_edit_title">Workout</string>
+    <string name="workout_edit_start">Start</string>
+    <string name="workout_edit_intensity">Intensity</string>
+    <string name="workout_edit_intensity_hint">1 = vigorous, about 6 METs. Above 1.2 hard: adrenaline holds glucose up, fully from 1.6.</string>
+    <string name="workout_edit_remove">Remove workout</string>
+    <string name="workout_edit_remove_confirm">Remove the workout started %1$s (%2$d min)?</string>
+    <string name="workout_edit_reworked_from">The activity curve, its graphs and the IOB will be worked out again from %1$s on.</string>
+    <string name="workout_edit_not_found">This workout is no longer stored</string>
+    <string name="workout_edit_invalid">A workout needs a duration, and an intensity above 0 and at most %1$s</string>
+    <string name="workout_edit_in_future">A workout cannot start in the future</string>
+    <string name="workout_edit_too_old">Only workouts that started within the last two days can be changed</string>
+    <string name="workout_edit_overlaps">It would overlap another workout</string>
+
 </resources>

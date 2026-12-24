@@ -61,6 +61,12 @@
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:contentDescription="@string/workouts"
+            android:icon="@drawable/ic_cp_exercise_24dp" />
+
+        <com.google.android.material.tabs.TabItem
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:contentDescription="@string/user_entry"
             android:icon="@drawable/ic_user_options" />
 

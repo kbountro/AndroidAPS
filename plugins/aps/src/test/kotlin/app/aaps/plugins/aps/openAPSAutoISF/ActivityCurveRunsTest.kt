@@ -52,7 +52,7 @@ class ActivityCurveRunsTest : TestBase() {
         )
         assertThat(runs().runs()).isEqualTo(expected)
         assertThat(runs().firstTime()).isEqualTo(t0 + min)
-        assertThat(stored.split(';')[0]).isEqualTo("${t0 + min},0.5,0.75,0.15,0,1.1,1")
+        assertThat(stored.split(';')[0]).isEqualTo("${t0 + min},0.5,0.75,0.15,0,1.1,1,${(t0 + min) / min}")
     }
 
     @Test
@@ -86,6 +86,33 @@ class ActivityCurveRunsTest : TestBase() {
         // anything a pool can hold, so those runs are thrown out and the step counts fill their time instead
         stored = "${t0},0.5,0.75,0.15,0,24,1;${t0 + 5 * min},0.1,0.2,0.3,0,28.613,"
         assertThat(runs().runs()).isEmpty()
+    }
+
+    @Test
+    fun eachRunKeepsTheMinuteItsPoolsReached() {
+        val r = runs()
+        r.record(Run(t0, walked, 1.0, minute = t0 / min - 10))       // the loop waited for the watch's steps
+        r.record(Run(t0 + 5 * min, walked, 1.0))
+        assertThat(stored.split(';')[0]).isEqualTo("${t0},0.5,0.75,0.15,0,1.1,1,${t0 / min - 10}")
+        assertThat(runs().runs()).containsExactly(Run(t0, walked, 1.0, t0 / min - 10), Run(t0 + 5 * min, walked, 1.0, (t0 + 5 * min) / min)).inOrder()
+        // a run stored before the minute was kept is taken to be at the minute its time falls in
+        stored = "${t0},0.5,0.75,0.15,0,1.1,1;${t0 + 5 * min},0.5,0.75,0.15,0,1.1,1,x"
+        assertThat(runs().runs()).containsExactly(Run(t0, walked, 1.0, t0 / min))
+    }
+
+    @Test
+    fun runsWorkedOutAgainReplaceThoseFromTheFirstOn() {
+        val r = runs()
+        for (i in 0..5) r.record(Run(t0 + i * 5 * min, State(late = i / 100.0), 1.0))
+        val again = listOf(Run(t0 + 10 * min, walked, 1.0), Run(t0 + 15 * min, walked.copy(late = 0.2), 1.0), Run(t0 + 20 * min, walked.copy(late = Double.NaN), 1.0))
+        r.replace(again)
+        val expected = (0..1).map { Run(t0 + it * 5 * min, State(late = it / 100.0), 1.0) } + again.take(2)
+        assertThat(r.runs()).isEqualTo(expected)               // what is not well formed is left out, and so are the later ones
+        assertThat(runs().runs()).isEqualTo(expected)          // and it survives a restart
+        r.replace(emptyList())
+        assertThat(runs().runs()).isEqualTo(expected)
+        r.record(Run(t0 + 30 * min, walked, 1.1))              // and the loop records on after them
+        assertThat(runs().runs()).isEqualTo(expected + Run(t0 + 30 * min, walked, 1.1))
     }
 
     @Test
