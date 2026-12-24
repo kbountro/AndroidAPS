@@ -89,6 +89,25 @@ class ActivityWorkoutsTest {
     }
 
     @Test
+    fun aWorkoutForgottenAtTheTimeCanBeAdded() {
+        val forgotten = ActivityWorkout(now - 6 * hour, now - 5 * hour, 1.2)
+        assertThat(list.refusal(null, forgotten, now)).isNull()
+        assertThat(list.added(forgotten, now)!!.workouts).containsExactly(morning, forgotten, noon, running).inOrder()
+        // one still going on, whose start was not pressed: it runs from where it was put
+        val goingOn = ActivityWorkout(now - 20 * min, now + hour, 1.0)
+        val withGoingOn = ActivityWorkouts(listOf(morning, noon)).added(goingOn, now)!!
+        assertThat(withGoingOn.runningAt(now)).isEqualTo(goingOn)
+        // what the curve cannot count is refused as for a change, and there is nothing it could not find
+        assertThat(list.refusal(null, forgotten.copy(intensity = 0.0), now)).isEqualTo(Refusal.INVALID)
+        assertThat(list.refusal(null, ActivityWorkout(now + min, now + hour, 1.0), now)).isEqualTo(Refusal.IN_FUTURE)
+        assertThat(list.refusal(null, forgotten.copy(start = now - ActivityWorkouts.KEEP_MS - min), now)).isEqualTo(Refusal.TOO_OLD)
+        assertThat(list.refusal(null, forgotten.copy(end = noon.start + min), now)).isEqualTo(Refusal.OVERLAPS)
+        assertThat(list.added(forgotten.copy(end = noon.start + min), now)).isNull()
+        assertThat(list.added(noon, now)).isNull()                                  // nor twice the same
+        assertThat(list.added(goingOn, now)).isNull()                               // nor beside the one running
+    }
+
+    @Test
     fun aWorkoutCanBeRemoved() {
         assertThat(list.removed(noon)!!.workouts).containsExactly(morning, running).inOrder()
         assertThat(list.removed(noon.copy(intensity = 1.0))).isNull()

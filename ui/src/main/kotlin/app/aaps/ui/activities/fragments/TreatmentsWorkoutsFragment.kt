@@ -29,7 +29,8 @@ import javax.inject.Inject
 
 /**
  * The workouts marked for the activity curve that can still be changed ([ActivityWorkouts.recent]), newest first.
- * Tapping one opens [WorkoutDialog], which changes or removes it.
+ * Tapping one opens [WorkoutDialog], which changes or removes it; the button above them opens it to add a workout
+ * forgotten at the time.
  */
 class TreatmentsWorkoutsFragment : DaggerFragment() {
 
@@ -55,6 +56,7 @@ class TreatmentsWorkoutsFragment : DaggerFragment() {
         binding.recyclerview.layoutManager = LinearLayoutManager(view.context)
         binding.recyclerview.emptyView = binding.noRecordsText
         binding.recyclerview.loadingView = binding.progressBar
+        binding.add.setOnClickListener { WorkoutDialog.newInstance(null).show(childFragmentManager, "WorkoutDialog") }
     }
 
     private fun swapAdapter() {

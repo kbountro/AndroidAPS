@@ -184,7 +184,9 @@
 
     <!-- Workouts marked for the activity curve (Treatments, Workouts) -->
     <string name="workouts">Workouts</string>
-    <string name="workouts_hint">Workouts marked for the activity curve in the last two days. Tap one to change or remove it: the activity curve, its graphs and the IOB are then worked out again.</string>
+    <string name="workouts_hint">Workouts marked for the activity curve in the last two days. Tap one to change or remove it, or add one you forgot to mark: the activity curve, its graphs and the IOB are then worked out again.</string>
+    <string name="workouts_add">Add a forgotten workout</string>
+    <string name="workout_edit_add_title">Add workout</string>
     <string name="workouts_item_intensity">intensity %1$s</string>
     <string name="workouts_item_running">running</string>
     <string name="workout_edit_title">Workout</string>

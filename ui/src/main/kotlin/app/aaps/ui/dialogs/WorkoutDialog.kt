@@ -12,6 +12,7 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventActivityWorkoutsChanged
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.ui.dialogs.OKDialog
+import app.aaps.core.ui.extensions.toVisibility
 import app.aaps.core.ui.toast.ToastUtils
 import app.aaps.core.utils.HtmlHelper
 import app.aaps.ui.R
@@ -22,9 +23,10 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /**
- * Changes a workout marked for the activity curve (its start, duration and intensity) or removes it. Saving stores the
- * list and has the activity curve worked out again from the earlier of the old and the new start
- * ([EventActivityWorkoutsChanged]), and with it the activity graphs and the IOB.
+ * Changes a workout marked for the activity curve (its start, duration and intensity) or removes it, or, opened without
+ * one ([newInstance] with null), adds a workout forgotten at the time. Saving stores the list and has the activity curve
+ * worked out again from the earlier of the old and the new start ([EventActivityWorkoutsChanged]), and with it the
+ * activity graphs and the IOB.
  */
 class WorkoutDialog : DialogFragmentWithDate() {
 
@@ -36,9 +38,9 @@ class WorkoutDialog : DialogFragmentWithDate() {
     // This property is only valid between onCreateView and onDestroyView.
     private val binding get() = _binding!!
 
-    /** The workout as it was when the dialog opened. */
-    private val old: ActivityWorkout
-        get() = requireArguments().let { ActivityWorkout(it.getLong(START), it.getLong(END), it.getDouble(INTENSITY)) }
+    /** The workout as it was when the dialog opened; null when one forgotten at the time is added. */
+    private val old: ActivityWorkout?
+        get() = arguments?.takeIf { it.containsKey(START) }?.let { ActivityWorkout(it.getLong(START), it.getLong(END), it.getDouble(INTENSITY)) }
 
     override fun onSaveInstanceState(savedInstanceState: Bundle) {
         super.onSaveInstanceState(savedInstanceState)
@@ -56,16 +58,20 @@ class WorkoutDialog : DialogFragmentWithDate() {
         super.onViewCreated(view, savedInstanceState)
         val old = old
         if (savedInstanceState == null) {
-            eventTimeOriginal = old.start
-            updateDateTime(old.start)
+            // one to add: of the default length, ending about now, to be set to when it was
+            val start = old?.start ?: ((dateUtil.now() - ActivityWorkout.DEFAULT_MINUTES * 60_000L) / FIVE_MINUTES * FIVE_MINUTES)
+            eventTimeOriginal = start
+            updateDateTime(start)
         }
         binding.duration.setParams(
-            savedInstanceState?.getDouble("duration") ?: minutes(old).toDouble(), 1.0, MAX_MINUTES, 5.0, false, binding.okcancel.ok
+            savedInstanceState?.getDouble("duration") ?: (old?.let { minutes(it) } ?: ActivityWorkout.DEFAULT_MINUTES.toLong()).toDouble(),
+            1.0, MAX_MINUTES, 5.0, false, binding.okcancel.ok
         )
         binding.intensity.setParams(
-            savedInstanceState?.getDouble("intensity") ?: old.intensity,
+            savedInstanceState?.getDouble("intensity") ?: old?.intensity ?: ActivityWorkout.DEFAULT_INTENSITY,
             0.1, ActivityWorkout.MAX_INTENSITY, 0.1, DecimalFormat("0.0"), false, binding.okcancel.ok
         )
+        binding.remove.visibility = (old != null).toVisibility()
         binding.remove.setOnClickListener { remove() }
     }
 
@@ -78,9 +84,10 @@ class WorkoutDialog : DialogFragmentWithDate() {
         if (_binding == null) return false
         val old = old
         val minutes = binding.duration.value.roundToLong()
+        val picked = (binding.intensity.value * 10).roundToLong() / 10.0
         // What was left as it was keeps its exact value, so that OK on an untouched dialog changes nothing.
-        val length = if (minutes == minutes(old)) old.end - old.start else minutes * 60_000L
-        val intensity = binding.intensity.value.let { if (abs(it - old.intensity) < 0.05) old.intensity else it }
+        val length = if (old != null && minutes == minutes(old)) old.end - old.start else minutes * 60_000L
+        val intensity = if (old != null && abs(picked - old.intensity) < 0.05) old.intensity else picked
         val new = ActivityWorkout(eventTime, eventTime + length, intensity)
         if (new == old) return true
         val refusal = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout)).refusal(old, new, dateUtil.now())
@@ -88,7 +95,7 @@ class WorkoutDialog : DialogFragmentWithDate() {
             ToastUtils.warnToast(context, message(refusal))
             return false
         }
-        val from = minOf(old.start, new.start)
+        val from = minOf(old?.start ?: new.start, new.start)
         val lines = listOf(
             rh.gs(R.string.workout_edit_start) + ": " + dateUtil.dateAndTimeString(new.start),
             rh.gs(app.aaps.core.ui.R.string.duration) + ": " + rh.gs(app.aaps.core.ui.R.string.format_mins, minutes.toInt()),
@@ -97,20 +104,21 @@ class WorkoutDialog : DialogFragmentWithDate() {
             rh.gs(R.string.workout_edit_reworked_from, dateUtil.dateAndTimeString(from))
         )
         activity?.let { activity ->
-            OKDialog.showConfirmation(activity, rh.gs(R.string.workout_edit_title), HtmlHelper.fromHtml(lines.joinToString("<br/>")), {
+            val title = rh.gs(if (old == null) R.string.workout_edit_add_title else R.string.workout_edit_title)
+            OKDialog.showConfirmation(activity, title, HtmlHelper.fromHtml(lines.joinToString("<br/>")), {
                 // The list may have changed since the dialog opened (a workout started by automation).
                 val now = dateUtil.now()
                 val workouts = ActivityWorkouts.decode(preferences.get(StringNonKey.ActivityWorkout))
-                val changed = workouts.changed(old, new, now)
-                if (changed == null) ToastUtils.warnToast(activity, message(workouts.refusal(old, new, now)))
-                else store(changed, from)
+                val stored = if (old == null) workouts.added(new, now) else workouts.changed(old, new, now)
+                if (stored == null) ToastUtils.warnToast(activity, message(workouts.refusal(old, new, now)))
+                else store(stored, from)
             })
         }
         return true
     }
 
     private fun remove() {
-        val old = old
+        val old = old ?: return
         val activity = activity ?: return
         val message = rh.gs(R.string.workout_edit_remove_confirm, dateUtil.dateAndTimeString(old.start), minutes(old).toInt()) +
             "<br/><br/>" + rh.gs(R.string.workout_edit_reworked_from, dateUtil.dateAndTimeString(old.start))
@@ -146,14 +154,19 @@ class WorkoutDialog : DialogFragmentWithDate() {
         /** The longest a workout can be made, minutes: a day. */
         private const val MAX_MINUTES = 24 * 60.0
 
+        private const val FIVE_MINUTES = 5 * 60_000L
+
         /** How long [workout] lasts, in whole minutes. */
         fun minutes(workout: ActivityWorkout): Long = ((workout.end - workout.start) / 60_000.0).roundToLong()
 
-        fun newInstance(workout: ActivityWorkout): WorkoutDialog = WorkoutDialog().apply {
+        /** The dialog for [workout], or for adding one forgotten at the time if it is null. */
+        fun newInstance(workout: ActivityWorkout?): WorkoutDialog = WorkoutDialog().apply {
             arguments = Bundle().apply {
-                putLong(START, workout.start)
-                putLong(END, workout.end)
-                putDouble(INTENSITY, workout.intensity)
+                if (workout != null) {
+                    putLong(START, workout.start)
+                    putLong(END, workout.end)
+                    putDouble(INTENSITY, workout.intensity)
+                }
             }
         }
     }

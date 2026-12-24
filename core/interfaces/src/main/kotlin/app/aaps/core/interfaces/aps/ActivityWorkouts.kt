@@ -3,9 +3,10 @@ package app.aaps.core.interfaces.aps
 /**
  * The workouts marked by hand for the AutoISF activity curve ([ActivityWorkout]), oldest first: those that ended within
  * the last two days, as long as the curve's histories keep theirs ([KEEP_MS]), and the one running. The automation
- * actions "Start workout" and "End workout" start and end them; one can be changed or removed afterwards (Treatments,
- * Workouts), and the activity curve is then worked out again from where it changed (EventActivityWorkoutsChanged).
- * Workouts do not overlap: starting one ends the one running, and a change that would make two overlap is refused.
+ * actions "Start workout" and "End workout" start and end them; afterwards one can be changed or removed, and one
+ * forgotten at the time added (Treatments, Workouts), and the activity curve is then worked out again from where it
+ * changed (EventActivityWorkoutsChanged). Workouts do not overlap: starting one ends the one running, and a change or
+ * an addition that would make two overlap is refused.
  * Kept in the preferences (StringNonKey.ActivityWorkout) as [encode] writes it. Before the list the preferences held
  * the last workout alone, which [decode] reads as a list of one.
  */
@@ -31,12 +32,13 @@ data class ActivityWorkouts(val workouts: List<ActivityWorkout>) {
     fun ended(now: Long): ActivityWorkouts? = if (runningAt(now) == null) null else ActivityWorkouts(endedAt(now))
 
     /**
-     * Why [old] cannot be changed to [new] at [now], null if it can: [new] must be a workout ([ActivityWorkout.valid]),
-     * start no later than [now] and no earlier than [KEEP_MS] before it, and overlap no other workout. Its end may lie
-     * ahead, as for one still running, or one ended too soon that is still going on.
+     * Why [old] cannot be changed to [new] at [now], or [new] added when [old] is null; null if it can be: [new] must be a
+     * workout ([ActivityWorkout.valid]), start no later than [now] and no earlier than [KEEP_MS] before it, and overlap no
+     * other workout. Its end may lie ahead, as for one still running, or one ended too soon or added late that is still
+     * going on.
      */
-    fun refusal(old: ActivityWorkout, new: ActivityWorkout, now: Long): Refusal? = when {
-        old !in workouts                                                 -> Refusal.NOT_FOUND
+    fun refusal(old: ActivityWorkout?, new: ActivityWorkout, now: Long): Refusal? = when {
+        old != null && old !in workouts                                  -> Refusal.NOT_FOUND
         !new.valid()                                                     -> Refusal.INVALID
         new.start > now                                                  -> Refusal.IN_FUTURE
         new.start < now - KEEP_MS                                        -> Refusal.TOO_OLD
@@ -48,6 +50,10 @@ data class ActivityWorkouts(val workouts: List<ActivityWorkout>) {
     fun changed(old: ActivityWorkout, new: ActivityWorkout, now: Long): ActivityWorkouts? =
         if (refusal(old, new, now) != null) null
         else ActivityWorkouts(workouts.map { if (it == old) new else it }.sortedBy { it.start })
+
+    /** [new] added, a workout forgotten at the time ([refusal]), the list kept in order; null if it cannot be. */
+    fun added(new: ActivityWorkout, now: Long): ActivityWorkouts? =
+        if (refusal(null, new, now) != null) null else ActivityWorkouts((workouts + new).sortedBy { it.start })
 
     /** [old] removed; null if it is not in the list. */
     fun removed(old: ActivityWorkout): ActivityWorkouts? = if (old !in workouts) null else ActivityWorkouts(workouts - old)

@@ -737,7 +737,7 @@ workout" alone gives the default workout, and a pair, "Start workout" with a tim
 workout", counts the workout as long as it lasts. A workout started while one runs ends that one
 there (what the curve counted of it stays), and the loop's log names a running workout. It counts from
 the press on; a workout pressed late, or marked with the wrong length or intensity, can be set right
-afterwards (Treatments, Workouts tab: below). Its ratio applies on top of
+afterwards, and one not marked at all added (Treatments, Workouts tab: below). Its ratio applies on top of
 whatever a profile switch has set, so an older automation for the same workout should go, and a temp
 target above 99 mg/dL keeps the ratio off while it runs, as for steps (the pools fill all the same).
 
@@ -939,13 +939,16 @@ switched off now or a temp target that switches it off (above 99 mg/dL) or sets 
 a low temp target lowers the sensitivity) was in force then, and 1 otherwise. So a change right after
 the update reworks the whole two days as well.
 
-### A changed workout reworks the curve from where it changed
+### A changed or added workout reworks the curve from where it changed
 
 The workouts of the last two days are listed in the Treatments screen (Workouts tab, newest first).
-Tapping one changes its start, its duration and its intensity, or removes it. A workout cannot start in
-the future or more than two days ago, nor overlap another; such a change is refused with the reason.
-Unlike a weight, a workout changes the pools themselves, so the curve is run again: from the last loop
-run recorded before the earlier of the old and the new start, whose pools the change cannot have
+Tapping one changes its start, its duration and its intensity, or removes it, and "Add a forgotten
+workout" adds one that was never marked (by default 90 minutes at intensity 1, ending about now, to be
+set to when it was). One still going on can be added too: it then runs on to its end as if started at
+the time it was put, and "End workout" ends it. A workout cannot start in the future or more than two days ago, nor overlap
+another; such a change or addition is refused with the reason. Unlike a weight, a workout changes the
+pools themselves, so the curve is run again: from the last loop run recorded before the earlier of the
+old and the new start (an added workout's own), whose pools the change cannot have
 touched, through every run after it, with the workouts as they are now and the steps the loop counted.
 Each run records the minute its pools were brought up to (the loop waits up to 10 minutes for the
 watch's steps), so the rerun stops at each run where the loop did, and a change with nothing else

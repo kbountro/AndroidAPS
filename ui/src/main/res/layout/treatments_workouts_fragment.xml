@@ -15,6 +15,16 @@
         android:text="@string/workouts_hint"
         android:textAppearance="?android:attr/textAppearanceSmall" />
 
+    <app.aaps.core.ui.elements.SingleClickButton
+        android:id="@+id/add"
+        style="@style/GrayButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_marginEnd="4dp"
+        android:drawableStart="@drawable/ic_cp_exercise_24dp"
+        android:text="@string/workouts_add" />
+
     <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent">
