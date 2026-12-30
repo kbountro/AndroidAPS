@@ -12,6 +12,7 @@ import app.aaps.core.data.ue.ValueWithUnit
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.Profile
@@ -21,6 +22,7 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.AapsSchedulers
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventEffectiveProfileSwitchChanged
+import app.aaps.core.interfaces.rx.events.EventNewHistoryData
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.HardLimits
 import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
@@ -59,8 +61,9 @@ class ProfileFunctionImpl @Inject constructor(
             .toObservable(EventEffectiveProfileSwitchChanged::class.java)
             .observeOn(aapsSchedulers.io)
             .subscribe(
-                {
-                    synchronized(cache) { cache.keys.removeIf { key -> key > it.startDate } }
+                { event ->
+                    synchronized(cache) { cache.keys.removeIf { key -> key > event.startDate } }
+                    workOutHistoryAgainIfThePlainProfileChanged()
                 }, fabricPrivacy::logException
             )
     }
@@ -135,10 +138,11 @@ class ProfileFunctionImpl @Inject constructor(
         return null
     }
 
-    // The plain profile ([getPlainProfile]) and the effective profile switch it was built from: the switch changes
-    // seldom, the profile is asked for every minute worked out, so it is built once per switch.
+    // The plain profile ([getPlainProfile]), the effective profile switch it was built from and the record it holds:
+    // the switch changes seldom, the profile is asked for every minute worked out, so it is built once per switch.
     private val plainLock = Any()
     private var plainFrom: EPS? = null
+    private var plainRecord: EPS? = null
     private var plain: Profile? = null
 
     override fun getPlainProfile(time: Long): Profile? {
@@ -147,23 +151,49 @@ class ProfileFunctionImpl @Inject constructor(
         val eps = (current as? ProfileSealed.EPS)?.value ?: return current
         synchronized(plainLock) {
             plainFrom?.let { if (it === eps || it.contentEqualsTo(eps)) return plain }
-            // A switch's blocks are its profile's times the percentage, so the percentage is divided back out of the
-            // basal rates and multiplied back into the ISF and the carb ratios, which it divides.
-            val percentage = eps.originalPercentage
-            val built =
-                if (percentage == 100 || percentage <= 0) current
-                else ProfileSealed.EPS(
-                    eps.copy(
-                        basalBlocks = eps.basalBlocks.map { Block(it.duration, it.amount * 100.0 / percentage) },
-                        isfBlocks = eps.isfBlocks.map { Block(it.duration, it.amount * percentage / 100.0) },
-                        icBlocks = eps.icBlocks.map { Block(it.duration, it.amount * percentage / 100.0) },
-                        originalPercentage = 100
-                    ), activePlugin
-                )
+            val record = withoutThePercentage(eps)
             plainFrom = eps
-            plain = built
-            return built
+            plainRecord = record
+            plain = if (record === eps) current else ProfileSealed.EPS(record, activePlugin)
+            return plain
         }
+    }
+
+    /**
+     * [eps] with its profile switch percentage divided back out: a switch's blocks are its profile's times the
+     * percentage, so it is divided out of the basal rates and multiplied back into the ISF and the carb ratios, which
+     * it divides. [eps] itself at 100%.
+     */
+    private fun withoutThePercentage(eps: EPS): EPS {
+        val percentage = eps.originalPercentage
+        if (percentage == 100 || percentage <= 0) return eps
+        return eps.copy(
+            basalBlocks = eps.basalBlocks.map { Block(it.duration, it.amount * 100.0 / percentage) },
+            isfBlocks = eps.isfBlocks.map { Block(it.duration, it.amount * percentage / 100.0) },
+            icBlocks = eps.icBlocks.map { Block(it.duration, it.amount * percentage / 100.0) },
+            originalPercentage = 100
+        )
+    }
+
+    /**
+     * Every computation over time reads the plain profile ([getPlainProfile]), so a switch to another profile, or to
+     * one edited since, changes what the whole history is worked out with, not only the minutes from the switch on:
+     * the insulin on board, the deviations, the carbs on board and the graphs are then all worked out again
+     * (EventNewHistoryData from 0). A switch that changes nothing but the percentage, or nothing but the time it was
+     * made, leaves the plain profile as it was and with it everything already worked out, so the minutes from the
+     * switch on are enough, which is what the switch's own event has the insulin on board do.
+     */
+    private fun workOutHistoryAgainIfThePlainProfileChanged() {
+        val before = synchronized(plainLock) { plainRecord } ?: return
+        val after = persistenceLayer.getEffectiveProfileSwitchActiveAt(dateUtil.now())?.let { withoutThePercentage(it) } ?: return
+        val same = before.basalBlocks == after.basalBlocks &&
+            before.isfBlocks == after.isfBlocks &&
+            before.icBlocks == after.icBlocks &&
+            before.targetBlocks == after.targetBlocks &&
+            before.iCfg == after.iCfg
+        if (same) return
+        aapsLogger.debug(LTag.PROFILE, "Plain profile changed, the history is worked out again")
+        rxBus.send(EventNewHistoryData(0, false))
     }
 
     override fun getRequestedProfile(): PS? = persistenceLayer.getProfileSwitchActiveAt(dateUtil.now())

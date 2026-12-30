@@ -7,6 +7,8 @@ import app.aaps.core.data.model.data.Block
 import app.aaps.core.data.model.data.TargetBlock
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
+import app.aaps.core.interfaces.rx.events.EventEffectiveProfileSwitchChanged
+import app.aaps.core.interfaces.rx.events.EventNewHistoryData
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
@@ -55,11 +57,15 @@ internal class PlainProfileTest : TestBaseWithProfile() {
         iCfg = ICfg("", 6 * hour, 0)
     )
 
+    /** What getEffectiveProfileSwitchActiveAt answers for the times from [switchedAt] on. */
+    private var inForceNow: EPS = current(100)
+
     /** [ProfileFunctionImpl] with [current] in force from [switchedAt] on and [before] until then. */
     private fun profileFunction(percentage: Int): ProfileFunctionImpl {
         whenever(dateUtil.now()).thenReturn(fixedNow)
+        inForceNow = current(percentage)
         whenever(persistenceLayer.getEffectiveProfileSwitchActiveAt(any())).thenAnswer { invocation ->
-            if (invocation.getArgument<Long>(0) >= switchedAt) current(percentage) else before
+            if (invocation.getArgument<Long>(0) >= switchedAt) inForceNow else before
         }
         return ProfileFunctionImpl(
             aapsLogger, preferences, rxBus, rh, activePlugin, persistenceLayer, dateUtil, config, hardLimits, aapsSchedulers, fabricPrivacy,
@@ -99,5 +105,25 @@ internal class PlainProfileTest : TestBaseWithProfile() {
         assertThat(plain.getBasal(longAgo)).isNotWithin(1e-9).of(0.5)
         // the same profile answers for every time, and is built once
         assertThat(sut.getPlainProfile(longAgo)).isSameInstanceAs(sut.getPlainProfile(fixedNow))
+    }
+
+    @Test
+    fun aSwitchToAnotherProfileHasTheHistoryWorkedOutAgain() {
+        val sut = profileFunction(150)
+        sut.getPlainProfile(fixedNow) // what the computations have been reading until now
+        val workedOutAgainFrom = mutableListOf<Long>()
+        val listening = rxBus.toObservable(EventNewHistoryData::class.java).subscribe { workedOutAgainFrom.add(it.oldDataTimestamp) }
+
+        // the same profile at another percentage: the plain profile is as it was, so what is worked out stands
+        inForceNow = current(80)
+        rxBus.send(EventEffectiveProfileSwitchChanged(fixedNow))
+        assertThat(workedOutAgainFrom).isEmpty()
+        assertThat(sut.getPlainProfile(fixedNow)!!.getBasal(fixedNow)).isWithin(1e-9).of(ProfileSealed.EPS(current(100), null).getBasal(fixedNow))
+
+        // another profile: everything over time is worked out again, from the start
+        inForceNow = before.copy(timestamp = fixedNow)
+        rxBus.send(EventEffectiveProfileSwitchChanged(fixedNow))
+        assertThat(workedOutAgainFrom).containsExactly(0L)
+        listening.dispose()
     }
 }

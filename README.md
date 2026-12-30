@@ -463,6 +463,11 @@ before, percentage and all, so a percentage still raises or lowers what the pump
 the ISF the loop corrects with. Autotune, the history screens, the total daily dose and what is uploaded to
 Nightscout read the profile that was really in force then.
 
+When a switch brings in another profile, or the same one edited since, everything over time is worked out again
+from the start - the insulin on board, the deviations, the carbs on board and the graphs - since the whole history
+is now read with it. A switch that changes the percentage alone, or that re-applies the same profile, leaves the
+plain profile as it was, so only the minutes from the switch on change, as before.
+
 A percentage therefore counts exactly as a temp basal at its rate on the plain profile: the insulin a switch
 above 100% adds is insulin on board as it goes in, and the insulin a switch below 100% withholds is negative
 insulin on board, which the loop makes up. The forecast's minutes ahead count it the same way, since the pump
