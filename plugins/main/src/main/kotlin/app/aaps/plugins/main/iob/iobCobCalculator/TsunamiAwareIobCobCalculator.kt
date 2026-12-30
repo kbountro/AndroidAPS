@@ -43,6 +43,12 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
     private val dataLock = Any()
     private var iobTable = LongSparseArray<IobTotal>()
 
+    // The engine's result generation the table was filled from. The engine drops its own results whenever the history,
+    // the profile the minutes are counted against or a model setting changes ([TsunamiIobEngine.resetCache]), and the
+    // composed totals kept here are of that same generation, so they go with it - otherwise a past time keeps the
+    // totals it was first asked for, worked out against the profile of the time it was asked.
+    private var tableVersion = -1
+
     override var ads: AutosensDataStore
         get() = plugin.ads
         set(value) {
@@ -70,7 +76,10 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
     override fun clearCache() {
         plugin.clearCache()
         tsunamiIobEngine.resetCache()
-        synchronized(dataLock) { iobTable = LongSparseArray() }
+        synchronized(dataLock) {
+            iobTable = LongSparseArray()
+            tableVersion = tsunamiIobEngine.resultVersion
+        }
     }
 
     override fun calculateFromTreatmentsAndTemps(toTime: Long, profile: Profile): IobTotal {
@@ -78,12 +87,20 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
 
         val now = System.currentTimeMillis()
         val time = ads.roundUpTime(toTime)
-        val cacheHit = iobTable[time]
+        val version = tsunamiIobEngine.resultVersion
+        val cacheHit = synchronized(dataLock) {
+            if (version != tableVersion) {
+                iobTable = LongSparseArray()
+                tableVersion = version
+            }
+            iobTable[time]
+        }
         if (time < now && cacheHit != null) return cacheHit
 
         val iobTotal = composeTsunamiResult(time, 1.0, now)
         if (time < now) {
-            synchronized(dataLock) { iobTable.put(time, iobTotal) }
+            // only while the engine is still serving the generation this was worked out from
+            synchronized(dataLock) { if (tsunamiIobEngine.resultVersion == tableVersion) iobTable.put(time, iobTotal) }
         }
         return iobTotal
     }

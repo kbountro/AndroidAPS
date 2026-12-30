@@ -465,7 +465,9 @@ Nightscout read the profile that was really in force then.
 
 When a switch brings in another profile, or the same one edited since, everything over time is worked out again
 from the start - the insulin on board, the deviations, the carbs on board and the graphs - since the whole history
-is now read with it. A switch that changes the percentage alone, or that re-applies the same profile, leaves the
+is now read with it. Everything that keeps a worked-out total of its own for a past time keeps the engine's result
+generation with it (TsunamiIobEngine.resultVersion) and drops it when the engine drops its own, so no past time can
+go on showing what it was first worked out as. A switch that changes the percentage alone, or that re-applies the same profile, leaves the
 plain profile as it was, so only the minutes from the switch on change, as before.
 
 A percentage therefore counts exactly as a temp basal at its rate on the plain profile: the insulin a switch

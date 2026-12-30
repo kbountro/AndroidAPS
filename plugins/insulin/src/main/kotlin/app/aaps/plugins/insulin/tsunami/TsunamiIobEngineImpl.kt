@@ -118,6 +118,8 @@ class TsunamiIobEngineImpl @Inject constructor(
     override val isActive: Boolean
         get() = activePlugin.activeInsulin.id.value == Insulin.InsulinType.OREF_LYUMJEV_U100_TRAFFIC_JAM.value
 
+    override val resultVersion: Int get() = synchronized(engineLock) { cacheVersion }
+
     override fun resetCache() {
         synchronized(engineLock) {
             resultCache.clear()

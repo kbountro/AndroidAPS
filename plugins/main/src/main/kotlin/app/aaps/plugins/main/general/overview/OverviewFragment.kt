@@ -1045,12 +1045,26 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
         return if (isf > 0.0) glucose / isf else 0.0
     }
 
+    /**
+     * The two basal rates the net basal insulin on board is the difference of: the plain profile's rate, which every
+     * computation over time is counted against (ProfileFunction.getPlainProfile), and the rate the pump runs, which is
+     * the profile switch in force with its percentage. They are the same rate while no percentage runs and the profile
+     * has not changed; a percentage, or a profile changed and switched to since, is the gap between them.
+     */
+    private fun baselineText(): String? {
+        val now = dateUtil.now()
+        val plain = profileFunction.getPlainProfile(now)?.getBasal(now) ?: return null
+        val inForce = profileFunction.getProfile(now)?.getBasal(now) ?: return null
+        return rh.gs(R.string.iob_baseline_dialog, plain, inForce)
+    }
+
     private fun iobDialogText(): String {
         val muscle = muscleIob()
         val insulin = bolusIob().iob + basalIob().basaliob
         return rh.gs(app.aaps.core.ui.R.string.format_insulin_units, insulin) + "\n" +
             rh.gs(app.aaps.core.ui.R.string.bolus) + ": " + rh.gs(app.aaps.core.ui.R.string.format_insulin_units, bolusIob().iob) + "\n" +
             rh.gs(app.aaps.core.ui.R.string.basal) + ": " + rh.gs(app.aaps.core.ui.R.string.format_insulin_units, basalIob().basaliob) +
+            (baselineText()?.let { "\n" + it } ?: "") +
             if (muscle > 0.0)
                 "\n\n" + rh.gs(R.string.iob_effective_dialog, rh.gs(app.aaps.core.ui.R.string.format_insulin_units, insulin + muscle)) +
                     "\n" + rh.gs(R.string.activity_curve_muscle) + ": " +
