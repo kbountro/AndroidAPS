@@ -19,6 +19,7 @@ class ProcessedTbrEbDataImpl @Inject constructor(
     private fun getConvertedExtended(timestamp: Long): TB? {
         if (activePlugin.activePump.isFakingTempsByExtendedBoluses) {
             val eb = persistenceLayer.getExtendedBolusActiveAt(timestamp)
+            // the rate the pump ran then (the profile in force, percentage and all), since this is delivered insulin
             val profile = profileFunction.getProfile(timestamp) ?: return null
             return eb?.toTemporaryBasal(profile)
         }

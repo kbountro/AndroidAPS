@@ -60,6 +60,7 @@ class SiteChangeTest {
         val profile = mock<Profile>() // a basal rate of 0
         val profileFunction = mock<ProfileFunction>()
         whenever(profileFunction.getProfile(any<Long>())).thenReturn(profile)
+        whenever(profileFunction.getPlainProfile(any<Long>())).thenReturn(profile)
         val dateUtil = mock<DateUtil>()
         whenever(dateUtil.now()).thenReturn(from + 10 * hour)
         val pump = mock<Pump>()

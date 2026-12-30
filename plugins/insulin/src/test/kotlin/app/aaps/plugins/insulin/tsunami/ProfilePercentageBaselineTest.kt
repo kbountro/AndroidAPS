@@ -35,12 +35,12 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
 /**
- * Profile switch percentages in the profile baseline of the Traffic Jam engine ([TsunamiIobEngineImpl]). While a
- * percentage is in force it counts in the baseline, so the insulin it adds or withholds is not insulin on board, in the
- * IOB and in the minutes ahead. Once another percentage is in force, the minutes of the ended one count at the
- * profile's own rate: the insulin it added and is still on board is IOB, the insulin it withheld negative IOB, exactly
- * as from a temp basal at its rate. A 1 U/h profile, a switch from 2 to 4 hours unless said otherwise, a settled site,
- * a CGM lag of 8 minutes and the defaults otherwise.
+ * Profile switch percentages, and a profile changed since, in the profile baseline of the Traffic Jam engine
+ * ([TsunamiIobEngineImpl]). The pump delivers the rate in force then (ProfileFunction.getProfile), while the baseline
+ * is the plain profile's rate, the one in force now without its percentage (ProfileFunction.getPlainProfile): a
+ * percentage counts exactly as a temp basal at its rate, while it runs as well as after, so the insulin it adds and is
+ * still on board is IOB and the insulin it withholds negative IOB. A 1 U/h plain profile unless said otherwise, a
+ * switch from 2 to 4 hours, a settled site, a CGM lag of 8 minutes and the defaults otherwise.
  */
 class ProfilePercentageBaselineTest {
 
@@ -67,13 +67,14 @@ class ProfilePercentageBaselineTest {
         now: Long = start + 10 * hour,
         times: List<Long> = pastTimes,
         sickDays: SickDays = SickDays.NONE,
-        apsAppliesSickDays: Boolean = true
+        apsAppliesSickDays: Boolean = true,
+        plainRate: Double = 1.0
     ): List<TsunamiIobResult> {
         val multipliers = mock<ActivityMultiplierHistory>()
         whenever(multipliers.multiplierAt(any())).thenAnswer { invocation ->
             if (invocation.getArgument<Long>(0) in switchStart until switchEnd) multiplier else 1.0
         }
-        val engine = engine(percentageAt, tempBasals, multipliers, Observable.never(), now, sickDays, apsAppliesSickDays)
+        val engine = engine(percentageAt, tempBasals, multipliers, Observable.never(), now, sickDays, apsAppliesSickDays, plainRate)
         return times.map { engine.resultAt(it, 1.0) }
     }
 
@@ -88,7 +89,8 @@ class ProfilePercentageBaselineTest {
         historyChanged: Observable<EventNewHistoryData>,
         now: Long,
         sickDays: SickDays = SickDays.NONE,
-        apsAppliesSickDays: Boolean = true
+        apsAppliesSickDays: Boolean = true,
+        plainRate: Double = 1.0
     ): TsunamiIobEngineImpl {
         val preferences = mock<Preferences>()
         whenever(preferences.get(StringNonKey.SickDays)).thenReturn(sickDays.encode())
@@ -112,6 +114,9 @@ class ProfilePercentageBaselineTest {
         whenever(profileFunction.getProfile(any<Long>())).thenAnswer { invocation ->
             percentageAt(invocation.getArgument(0)).let { percentage -> profiles.getOrPut(percentage) { profileAt(percentage) } }
         }
+        // the plain profile: the one in force now, at 100%, which every minute's baseline is worked out from
+        val plain = ProfileSealed.EPS(profileRecord(100).copy(basalBlocks = listOf(Block(24 * hour, plainRate))), null)
+        whenever(profileFunction.getPlainProfile(any<Long>())).thenReturn(plain)
         val dateUtil = mock<DateUtil>()
         whenever(dateUtil.now()).thenReturn(now)
         val pump = mock<Pump>()
@@ -131,22 +136,22 @@ class ProfilePercentageBaselineTest {
      * A 1 U/h profile at [percentage] as ProfileFunction.getProfile(time) returns it: the effective profile switch,
      * whose rate is already the percentage of 1 U/h and which keeps the percentage as its originalPercentage.
      */
-    private fun profileAt(percentage: Int): Profile = ProfileSealed.EPS(
-        EPS(
-            timestamp = start,
-            basalBlocks = listOf(Block(24 * hour, percentage / 100.0)),
-            isfBlocks = listOf(Block(24 * hour, 50.0)),
-            icBlocks = listOf(Block(24 * hour, 10.0)),
-            targetBlocks = listOf(TargetBlock(24 * hour, 100.0, 100.0)),
-            glucoseUnit = GlucoseUnit.MGDL,
-            originalProfileName = "",
-            originalCustomizedName = "",
-            originalTimeshift = 0,
-            originalPercentage = percentage,
-            originalDuration = 0,
-            originalEnd = 0,
-            iCfg = ICfg("", 0, 0)
-        ), null
+    private fun profileAt(percentage: Int): Profile = ProfileSealed.EPS(profileRecord(percentage), null)
+
+    private fun profileRecord(percentage: Int): EPS = EPS(
+        timestamp = start,
+        basalBlocks = listOf(Block(24 * hour, percentage / 100.0)),
+        isfBlocks = listOf(Block(24 * hour, 50.0)),
+        icBlocks = listOf(Block(24 * hour, 10.0)),
+        targetBlocks = listOf(TargetBlock(24 * hour, 100.0, 100.0)),
+        glucoseUnit = GlucoseUnit.MGDL,
+        originalProfileName = "",
+        originalCustomizedName = "",
+        originalTimeshift = 0,
+        originalPercentage = percentage,
+        originalDuration = 0,
+        originalEnd = 0,
+        iCfg = ICfg("", 0, 0)
     )
 
     /** A temp basal at [rate] U/h over the switch's hours, on the 100% profile. */
@@ -168,6 +173,25 @@ class ProfilePercentageBaselineTest {
         assertThat(result.basalNetTotal.iob).isWithin(1e-9).of(0.0)
         assertThat(result.basalNetTotal.activity).isWithin(1e-12).of(0.0)
         assertThat(result.basalNetAutoTotal.iob).isWithin(1e-9).of(0.0)
+    }
+
+    @Test
+    fun aProfileChangedSinceCountsThePastAgainstTheOneInForceNow() {
+        // the pump ran 1 U/h all along; the profile in force now asks for less, so what it gave above that is on board
+        val lowerNow = run({ 100 }, plainRate = 0.8)
+        val asDelivered = run({ 100 })
+        val higherNow = run({ 100 }, plainRate = 1.2)
+        asDelivered.forEach { assertNoNetBasal(it) }
+        // from the first hours on, not only from the change: the past is worked out again against today's profile
+        for (i in pastTimes.indices.drop(12)) {
+            assertThat(lowerNow[i].basalNetTotal.iob).isGreaterThan(0.0)
+            assertThat(higherNow[i].basalNetTotal.iob).isLessThan(0.0)
+            assertThat(lowerNow[i].basalNetTotal.iob).isGreaterThan(asDelivered[i].basalNetTotal.iob)
+            assertThat(higherNow[i].basalNetTotal.iob).isLessThan(asDelivered[i].basalNetTotal.iob)
+        }
+        // and the baseline itself is the plain profile's, which is what the loop takes the delivered insulin off
+        assertThat(lowerNow.last().profileBaselineTotal.iob).isLessThan(asDelivered.last().profileBaselineTotal.iob)
+        assertThat(higherNow.last().profileBaselineTotal.iob).isGreaterThan(asDelivered.last().profileBaselineTotal.iob)
     }
 
     @Test

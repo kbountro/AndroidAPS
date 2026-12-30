@@ -56,6 +56,8 @@ class PrepareBasalDataWorker(
             if (isStopped) return Result.failure(workDataOf("Error" to "stopped"))
             val progress = (time - fromTime).toDouble() / (endTime - fromTime) * 100.0
             rxBus.send(EventIobCalculationProgress(CalculationWorkflow.ProgressData.PREPARE_BASAL_DATA, progress.toInt(), null))
+            // the profile in force then, percentage and all: this graph draws the rates the pump really ran, and the
+            // basal data it reads is cached per time and shared with the total daily dose, which counts the same rates
             val profile = profileFunction.getProfile(time)
             if (profile == null) {
                 time += 60 * 1000L

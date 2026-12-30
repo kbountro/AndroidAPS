@@ -1,8 +1,10 @@
 package app.aaps.implementation.profile
 
 import androidx.annotation.VisibleForTesting
+import app.aaps.core.data.model.EPS
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.PS
+import app.aaps.core.data.model.data.Block
 import app.aaps.core.data.time.T
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
@@ -131,6 +133,37 @@ class ProfileFunctionImpl @Inject constructor(
             cache.remove(rounded)
         }
         return null
+    }
+
+    // The plain profile ([getPlainProfile]) and the effective profile switch it was built from: the switch changes
+    // seldom, the profile is asked for every minute worked out, so it is built once per switch.
+    private val plainLock = Any()
+    private var plainFrom: EPS? = null
+    private var plain: Profile? = null
+
+    override fun getPlainProfile(time: Long): Profile? {
+        // The switch in force now, read through the cache of getProfile(); without one, the profile in force at `time`.
+        val current = getProfile() ?: return getProfile(time)
+        val eps = (current as? ProfileSealed.EPS)?.value ?: return current
+        synchronized(plainLock) {
+            plainFrom?.let { if (it === eps || it.contentEqualsTo(eps)) return plain }
+            // A switch's blocks are its profile's times the percentage, so the percentage is divided back out of the
+            // basal rates and multiplied back into the ISF and the carb ratios, which it divides.
+            val percentage = eps.originalPercentage
+            val built =
+                if (percentage == 100 || percentage <= 0) current
+                else ProfileSealed.EPS(
+                    eps.copy(
+                        basalBlocks = eps.basalBlocks.map { Block(it.duration, it.amount * 100.0 / percentage) },
+                        isfBlocks = eps.isfBlocks.map { Block(it.duration, it.amount * percentage / 100.0) },
+                        icBlocks = eps.icBlocks.map { Block(it.duration, it.amount * percentage / 100.0) },
+                        originalPercentage = 100
+                    ), activePlugin
+                )
+            plainFrom = eps
+            plain = built
+            return built
+        }
     }
 
     override fun getRequestedProfile(): PS? = persistenceLayer.getProfileSwitchActiveAt(dateUtil.now())

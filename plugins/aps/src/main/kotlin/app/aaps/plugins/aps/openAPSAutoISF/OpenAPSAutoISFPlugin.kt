@@ -398,7 +398,7 @@ open class OpenAPSAutoISFPlugin @Inject constructor(
 
     @Synchronized
     private fun calculateVariableIsf(timestamp: Long): Pair<String, Double?> {
-        val profile = profileFunction.getProfile(timestamp)
+        val profile = profileFunction.getPlainProfile(timestamp)
         if (profile == null) return Pair("OFF", null)
         val glucose = glucoseStatusProvider.glucoseStatusData?.glucose ?: return Pair("GLUC", null)
         // Round down to minutesClass min and use it as a key for caching

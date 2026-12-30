@@ -243,7 +243,7 @@ class IobCobCalculatorPlugin @Inject constructor(
     }
 
     override fun calculateDetectionStart(from: Long, limitDataToOldestAvailable: Boolean): Long {
-        val profile = profileFunction.getProfile(from)
+        val profile = profileFunction.getPlainProfile(from)
         val dia = profile?.dia ?: Constants.defaultDIA
         val oldestDataAvailable = oldestDataAvailable()
         val getBGDataFrom: Long
@@ -303,7 +303,7 @@ class IobCobCalculatorPlugin @Inject constructor(
             type = TB.Type.NORMAL
         )
         if (t.timestamp < time) {
-            val profile = profileFunction.getProfile(t.timestamp)
+            val profile = profileFunction.getPlainProfile(t.timestamp)
             if (profile != null) {
                 val calc = t.iobCalc(time, profile, lastAutosensResult, exerciseMode, halfBasalExerciseTarget, isTempTarget, activePlugin.activeInsulin)
                 basalIobWithZeroTemp.plus(calc)
@@ -579,7 +579,7 @@ class IobCobCalculatorPlugin @Inject constructor(
                     e.amount *= newDuration.toDouble() / e.duration
                     e.duration = newDuration
                 }
-                val profile = profileFunction.getProfile(e.timestamp) ?: return total
+                val profile = profileFunction.getPlainProfile(e.timestamp) ?: return total
                 val calc = e.iobCalc(toTime, profile, activePlugin.activeInsulin)
                 total.plus(calc)
             }
@@ -591,7 +591,7 @@ class IobCobCalculatorPlugin @Inject constructor(
         val total = IobTotal(toTime)
         var i = toTime - range()
         while (i < toTime) {
-            val profile = profileFunction.getProfile(i)
+            val profile = profileFunction.getPlainProfile(i)
             if (profile == null) {
                 i += T.mins(5).msecs()
                 continue
@@ -623,7 +623,7 @@ class IobCobCalculatorPlugin @Inject constructor(
         for (pos in temporaryBasals.indices) {
             val t = temporaryBasals[pos]
             if (t.timestamp > toTime) continue
-            val profile = profileFunction.getProfile(t.timestamp) ?: continue
+            val profile = profileFunction.getPlainProfile(t.timestamp) ?: continue
             if (t.end > now) t.duration = now - t.timestamp
             val calc = t.iobCalc(toTime, profile, activePlugin.activeInsulin)
             //log.debug("BasalIOB " + new Date(time) + " >>> " + calc.basalIob);
@@ -635,7 +635,7 @@ class IobCobCalculatorPlugin @Inject constructor(
             for (pos in extendedBoluses.indices) {
                 val e = extendedBoluses[pos]
                 if (e.timestamp > toTime) continue
-                val profile = profileFunction.getProfile(e.timestamp) ?: continue
+                val profile = profileFunction.getPlainProfile(e.timestamp) ?: continue
                 if (e.end > now) {
                     val newDuration = now - e.timestamp
                     e.amount *= newDuration.toDouble() / e.duration
@@ -662,7 +662,7 @@ class IobCobCalculatorPlugin @Inject constructor(
         for (pos in temporaryBasals.indices) {
             val t = temporaryBasals[pos]
             if (t.timestamp > toTime) continue
-            val profile = profileFunction.getProfile(t.timestamp) ?: continue
+            val profile = profileFunction.getPlainProfile(t.timestamp) ?: continue
             if (t.end > now) t.duration = now - t.timestamp
             val calc = t.iobCalc(toTime, profile, lastAutosensResult, exerciseMode, halfBasalExerciseTarget, isTempTarget, activePlugin.activeInsulin)
             //log.debug("BasalIOB " + new Date(time) + " >>> " + calc.basalIob);
@@ -674,7 +674,7 @@ class IobCobCalculatorPlugin @Inject constructor(
             for (pos in extendedBoluses.indices) {
                 val e = extendedBoluses[pos]
                 if (e.timestamp > toTime) continue
-                val profile = profileFunction.getProfile(e.timestamp) ?: continue
+                val profile = profileFunction.getPlainProfile(e.timestamp) ?: continue
                 if (e.end > now) {
                     val newDuration = now - e.timestamp
                     e.amount *= newDuration.toDouble() / e.duration

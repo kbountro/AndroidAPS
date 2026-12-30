@@ -105,7 +105,7 @@ class IobCobOrefWorker @Inject internal constructor(
                     previous = existing
                     continue
                 }
-                val profile = profileFunction.getProfile(bgTime)
+                val profile = profileFunction.getPlainProfile(bgTime)
                 if (profile == null) {
                     aapsLogger.debug(LTag.AUTOSENS) { "Aborting calculation thread (no profile): ${data.reason}" }
                     continue  // profile not set yet

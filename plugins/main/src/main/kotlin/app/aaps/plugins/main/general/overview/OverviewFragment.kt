@@ -1039,12 +1039,9 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
         if (dateUtil.now() - forecast.time > ActivityEffortHistory.HOLD_MS) return 0.0
         val glucose = forecast.glucose
         if (!(glucose > 0.0)) return 0.0
-        val profile = profileFunction.getProfile() ?: return 0.0
-        // the percentage the switch was made with: an effective profile switch holds it in originalPercentage and reports
-        // 100 as its own, so profile.percentage alone would take nothing out (as the engine's switchPercentage knows)
-        val percentage = if (profile is ProfileSealed.EPS) profile.value.originalPercentage else profile.percentage
-        if (percentage <= 0) return 0.0
-        val isf = profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight()) * percentage / 100.0
+        // the plain profile's ISF: the profile in force now without its percentage, as the graph's muscle line takes it
+        val profile = profileFunction.getPlainProfile(dateUtil.now()) ?: return 0.0
+        val isf = profile.getIsfMgdlTimeFromMidnight(MidnightUtils.secondsFromMidnight())
         return if (isf > 0.0) glucose / isf else 0.0
     }
 

@@ -23,7 +23,6 @@ import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.extensions.convertedToAbsolute
 import app.aaps.core.objects.extensions.plus
-import app.aaps.core.objects.profile.ProfileSealed
 import io.reactivex.rxjava3.disposables.CompositeDisposable
 import io.reactivex.rxjava3.kotlin.plusAssign
 import javax.inject.Inject
@@ -148,7 +147,7 @@ class TsunamiIobEngineImpl @Inject constructor(
         private val extendedBoluses = persistenceLayer.getExtendedBolusesStartingFromTimeToTime(from, to, true)
         private val cannulaChanges = persistenceLayer.getTherapyEventDataFromTime(from - TrafficJamChain.MAX_SITE_RAMP_MS, TE.Type.CANNULA_CHANGE, true)
 
-        /** Every whole minute's profile and basal rate, looked up the first time a request needs it. */
+        /** Every whole minute's profile and basal rates, looked up the first time a request needs it. */
         private val minuteBasals = arrayOfNulls<Any>(((to - from) / 60_000L).toInt() + 1)
 
         /** getBolusesFromTime(time): every bolus at or after [time]. */
@@ -186,8 +185,14 @@ class TsunamiIobEngineImpl @Inject constructor(
             return lookUpBasal(minute).also { minuteBasals[i] = it ?: NoProfile }
         }
 
-        private fun lookUpBasal(minute: Long): MinuteBasal? =
-            profileFunction.getProfile(minute)?.let { MinuteBasal(it, it.getBasal(minute), switchPercentage(it)) }
+        private fun lookUpBasal(minute: Long): MinuteBasal? {
+            // The baseline is the plain profile's rate, the same on every day; the rate delivered is the one the pump
+            // ran then, which is the profile in force then with its percentage. Before the first profile ever recorded
+            // there is nothing the pump can have run but what the baseline says.
+            val baseline = profileFunction.getPlainProfile(minute) ?: return null
+            val delivered = profileFunction.getProfile(minute) ?: baseline
+            return MinuteBasal(delivered, delivered.getBasal(minute), baseline.getBasal(minute))
+        }
 
         /** The first index whose key is at least [key], in a list sorted by it. */
         private fun <T> firstAtOrAfter(list: List<T>, key: Long, keyOf: (T) -> Long): Int {
@@ -201,17 +206,13 @@ class TsunamiIobEngineImpl @Inject constructor(
         }
     }
 
-    /** A minute's profile, its basal rate then, and the profile switch percentage in that rate. */
-    private class MinuteBasal(val profile: Profile, val rate: Double, val percentage: Int)
-    private object NoProfile
-
     /**
-     * The profile switch percentage in [profile]'s basal rates. ProfileFunction.getProfile(time) returns the effective
-     * profile switch in force then, whose rates are already the profile's times the percentage, time-shifted, and which
-     * reports 100% as its own percentage: the percentage it was made with is its originalPercentage.
+     * A minute's basal rates: [rate], which the pump ran then, and [baseline], which the plain profile asks for at that
+     * time of day (ProfileFunction.getPlainProfile). [profile] is the one in force then, which a temp basal given as a
+     * percentage is a percentage of.
      */
-    private fun switchPercentage(profile: Profile): Int =
-        if (profile is ProfileSealed.EPS) profile.value.originalPercentage else profile.percentage
+    private class MinuteBasal(val profile: Profile, val rate: Double, val baseline: Double)
+    private object NoProfile
 
     /**
      * Records covering [from]..[to]. Requests reaching into the range around now (the loop, autosens, the IOB
@@ -787,11 +788,13 @@ class TsunamiIobEngineImpl @Inject constructor(
                         }
                     }
 
-                    // 4. The profile baseline: the profile's own rate, never the profile switch percentage's. A switch's
-                    // rate already holds its percentage, so the percentage is divided back out. A percentage then counts
-                    // exactly as a temp basal at that rate on the plain profile, while it runs as well as after: the
-                    // insulin a switch above 100% adds is insulin on board as it goes in, and the insulin one below 100%
-                    // withholds is negative insulin on board. The minutes ahead count it the same way.
+                    // 4. The profile baseline: the plain profile's own rate, which is the profile in force now with its
+                    // percentage divided back out, read at the minute's time of day, whatever profile or percentage was
+                    // in force then (ProfileFunction.getPlainProfile), while what the pump delivered above is the rate it
+                    // really ran. A percentage, and a profile since changed or switched, then counts exactly as a temp
+                    // basal at the rate it ran, while it runs as well as after: the insulin a switch above 100% adds is
+                    // insulin on board as it goes in, and the insulin one below 100% withholds is negative insulin on
+                    // board. The minutes ahead count it the same way, since the pump goes on delivering that rate.
                     // In a past minute in which AutoISF's activity monitor had the loop multiply the basal rate
                     // (ActivityMultiplierHistory: below 1 for activity, above 1 for inactivity), the baseline is that
                     // rate times the multiplier, now and later. It is the profile baseline, and the autosens-adjusted
@@ -804,9 +807,8 @@ class TsunamiIobEngineImpl @Inject constructor(
                     // is what was given for the sick days before it in the same period, at the factor in force now.
                     // Once the period has ended, its minutes count without it: the insulin it added and is still on
                     // board is insulin on board.
-                    val percentage = minuteBasal.percentage
                     val sickFactor = if (bTime >= sickFrom && bTime < sickUntil) sickDay?.factor ?: 1.0 else 1.0
-                    val baseRate = (if (percentage <= 0) profileRate else profileRate * 100.0 / percentage) * sickFactor
+                    val baseRate = minuteBasal.baseline * sickFactor
                     val activityMultiplier = if (bTime < currentNow) activityMultiplierHistory.multiplierAt(bTime) else 1.0
                     val basalRate = baseRate * activityMultiplier
                     val absAmt = absoluteRate * (durationMins / 60.0)
@@ -857,16 +859,18 @@ class TsunamiIobEngineImpl @Inject constructor(
      *    (profile rate, temp basals, zero temps and temps faked by extended boluses alike) - so an
      *    SMB cascade jams and a basal rate slows the doses given on top of it.
      *  - [PROFILE]: the theoretical profile baseline, the profile basal alone, by the same rule -
-     *    the profile switch's rate while its percentage is in force, the profile's own rate, without
-     *    the percentage, once another one is, and in the past minutes in which AutoISF's activity
-     *    monitor multiplied it, that rate times the multiplier; while a sick day runs, times its factor
-     *    over the whole sick period, as for a percentage (buildDoseEventTimeline, step 4).
+     *    the plain profile's rate on every day (the profile in force now, without its percentage, so
+     *    that a profile changed or switched leaves the past as it was worked out), and
+     *    in the past minutes in which AutoISF's activity monitor multiplied it, that rate times the
+     *    multiplier; while a sick day runs, times its factor over the whole sick period, as for a
+     *    percentage (buildDoseEventTimeline, step 4).
      *    autoProfileBasal (which scales with sensitivityRatio) moves at the profile basal's rate and
      *    must never feed back into it, or the "ground truth" profile curve would shift with autosens
      *    instead of reflecting only the programmed rate. With no temp basal, no other insulin on
-     *    board and no activity multiplier the delivered and profile basal evolve identically and net
-     *    basal IOB stays zero while the percentage stays the same; once a percentage other than 100%
-     *    has ended, the insulin it added or withheld is net basal IOB, as from a temp basal at its rate.
+     *    board, no percentage and no activity multiplier the delivered and profile basal evolve
+     *    identically and net basal IOB stays zero; a rate delivered above or below the plain profile's,
+     *    from a percentage or from a profile changed since, shows as net basal IOB as it is delivered,
+     *    as from a temp basal at its rate, and goes on showing while it still acts.
      *    The loop's IOB, bolus + extended bolus + net basal (TsunamiAwareIobCobCalculator), is then
      *    the total on board of all [DELIVERED] insulin minus this profile baseline. At m > 0 boluses,
      *    SMBs and extended boluses slow the delivered basal's shared branch; the basal they hold back

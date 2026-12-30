@@ -126,7 +126,7 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
 
     /** Ratio adjustment for exercise/temp-target mode, mirroring the non-Tsunami exercise logic. */
     private fun sensitivityRatioFor(time: Long, lastAutosensResult: AutosensResult, exerciseMode: Boolean, halfBasalExerciseTarget: Double, isTempTarget: Boolean): Double {
-        val profile = profileFunction.getProfile(time) ?: return lastAutosensResult.ratio
+        val profile = profileFunction.getPlainProfile(time) ?: return lastAutosensResult.ratio
         var sensitivityRatio = lastAutosensResult.ratio
         val normalTarget = Constants.NORMAL_TARGET_MGDL.toDouble()
         if (exerciseMode && isTempTarget && profile.getTargetMgdl() >= normalTarget + 5) {
