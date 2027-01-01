@@ -1,16 +1,18 @@
 package app.aaps.plugins.automation.actions
 
 import androidx.annotation.DrawableRes
-import app.aaps.core.interfaces.aps.ActivityWorkout
+import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.queue.Callback
 import app.aaps.core.interfaces.utils.DateUtil
-import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.automation.R
 import dagger.android.HasAndroidInjector
 import javax.inject.Inject
 
-/** Ends the workout [ActionStartWorkout] started, now: the activity curve then counts the steps alone again. */
+/**
+ * Ends the workout [ActionStartWorkout] started, now: the activity curve then counts the steps alone again. The workout
+ * stays with the others of the last two days, which can be changed afterwards (Treatments, Workouts).
+ */
 class ActionEndWorkout(injector: HasAndroidInjector) : Action(injector) {
 
     @Inject lateinit var preferences: Preferences
@@ -22,12 +24,10 @@ class ActionEndWorkout(injector: HasAndroidInjector) : Action(injector) {
 
     override fun doAction(callback: Callback) {
         val now = dateUtil.now()
-        val workout = ActivityWorkout.decode(preferences.get(StringNonKey.ActivityWorkout))
-        if (workout == null || !workout.isRunning(now)) {
+        if (ActivityWorkouts.update(preferences) { it.ended(now) } == null) {
             callback.result(pumpEnactResultProvider.get().success(false).comment(R.string.no_workout_running)).run()
             return
         }
-        preferences.put(StringNonKey.ActivityWorkout, workout.copy(end = now).encode())
         callback.result(pumpEnactResultProvider.get().success(true).comment(R.string.workout_ended)).run()
     }
 

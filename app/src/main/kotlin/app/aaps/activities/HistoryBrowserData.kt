@@ -52,8 +52,11 @@ class HistoryBrowserData @Inject constructor(
             aapsLogger, aapsSchedulers, rxBus, preferences, rh, profileFunction, activePlugin,
             fabricPrivacy, dateUtil, persistenceLayer, overviewData, calculationWorkflow, decimalFormatter, processedTbrEbData
         )
+    // What the browser shows is counted against the profile's own rate whether a profile switch percentage runs or
+    // not, while the running app counts a percentage in force in its basal baseline (TsunamiAwareIobCobCalculator).
     val iobCobCalculator: IobCobCalculator =
         TsunamiAwareIobCobCalculator(plainIobCobCalculator, tsunamiIobEngine, profileFunction, dateUtil)
+            .apply { atTheNormalPercentage = true }
 
     fun onDestroy() {
         overviewData.reset()

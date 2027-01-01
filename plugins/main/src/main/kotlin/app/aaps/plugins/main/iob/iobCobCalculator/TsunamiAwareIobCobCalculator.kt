@@ -43,6 +43,20 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
     private val dataLock = Any()
     private var iobTable = LongSparseArray<IobTotal>()
 
+    // The engine's result generation the table was filled from. The engine drops its own results whenever the history,
+    // the profile the minutes are counted against or a model setting changes ([TsunamiIobEngine.resetCache]), and the
+    // composed totals kept here are of that same generation, so they go with it - otherwise a past time keeps the
+    // totals it was first asked for, worked out against the profile of the time it was asked.
+    private var tableVersion = -1
+
+    /**
+     * True in a copy that must stay true to the profile's own rate at all times - the history browser's. A profile
+     * switch percentage in force counts in the basal baseline of the running app, so that while it runs the basal it
+     * adds is not insulin on board (see TsunamiIobEngineImpl, step 4); what the history browser shows is counted
+     * against the plain profile whether a percentage runs or not.
+     */
+    var atTheNormalPercentage = false
+
     override var ads: AutosensDataStore
         get() = plugin.ads
         set(value) {
@@ -70,7 +84,10 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
     override fun clearCache() {
         plugin.clearCache()
         tsunamiIobEngine.resetCache()
-        synchronized(dataLock) { iobTable = LongSparseArray() }
+        synchronized(dataLock) {
+            iobTable = LongSparseArray()
+            tableVersion = tsunamiIobEngine.resultVersion
+        }
     }
 
     override fun calculateFromTreatmentsAndTemps(toTime: Long, profile: Profile): IobTotal {
@@ -78,12 +95,20 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
 
         val now = System.currentTimeMillis()
         val time = ads.roundUpTime(toTime)
-        val cacheHit = iobTable[time]
+        val version = tsunamiIobEngine.resultVersion
+        val cacheHit = synchronized(dataLock) {
+            if (version != tableVersion) {
+                iobTable = LongSparseArray()
+                tableVersion = version
+            }
+            iobTable[time]
+        }
         if (time < now && cacheHit != null) return cacheHit
 
         val iobTotal = composeTsunamiResult(time, 1.0, now)
         if (time < now) {
-            synchronized(dataLock) { iobTable.put(time, iobTotal) }
+            // only while the engine is still serving the generation this was worked out from
+            synchronized(dataLock) { if (tsunamiIobEngine.resultVersion == tableVersion) iobTable.put(time, iobTotal) }
         }
         return iobTotal
     }
@@ -114,11 +139,11 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
         else plugin.calculateIobFromBolus()
 
     override fun calculateAbsoluteIobFromBaseBasals(toTime: Long): IobTotal =
-        if (tsunamiIobEngine.isActive) tsunamiIobEngine.calculateAbsoluteIobFromBaseBasals(toTime)
+        if (tsunamiIobEngine.isActive) tsunamiIobEngine.resultAt(toTime, 1.0, countThePercentageInForce = !atTheNormalPercentage).profileBaselineTotal
         else plugin.calculateAbsoluteIobFromBaseBasals(toTime)
 
     override fun calculateIobToTimeFromTempBasalsIncludingConvertedExtended(toTime: Long): IobTotal =
-        if (tsunamiIobEngine.isActive) tsunamiIobEngine.calculateIobToTimeFromTempBasalsIncludingConvertedExtended(toTime)
+        if (tsunamiIobEngine.isActive) tsunamiIobEngine.resultAt(toTime, 1.0, countThePercentageInForce = !atTheNormalPercentage).basalNetTotal
         else plugin.calculateIobToTimeFromTempBasalsIncludingConvertedExtended(toTime)
 
     override fun calculateIobFromTempBasalsIncludingConvertedExtended(): IobTotal =
@@ -126,7 +151,7 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
 
     /** Ratio adjustment for exercise/temp-target mode, mirroring the non-Tsunami exercise logic. */
     private fun sensitivityRatioFor(time: Long, lastAutosensResult: AutosensResult, exerciseMode: Boolean, halfBasalExerciseTarget: Double, isTempTarget: Boolean): Double {
-        val profile = profileFunction.getProfile(time) ?: return lastAutosensResult.ratio
+        val profile = profileFunction.getPlainProfile(time) ?: return lastAutosensResult.ratio
         var sensitivityRatio = lastAutosensResult.ratio
         val normalTarget = Constants.NORMAL_TARGET_MGDL.toDouble()
         if (exerciseMode && isTempTarget && profile.getTargetMgdl() >= normalTarget + 5) {
@@ -145,10 +170,14 @@ class TsunamiAwareIobCobCalculator @Inject constructor(
      * interacting with the other doses a zero temp also changes how fast the boluses absorb.
      */
     private fun composeTsunamiResult(time: Long, sensitivityRatio: Double, now: Long, useAutoBasal: Boolean = false): IobTotal {
-        val iobTotal = totalMinusProfile(tsunamiIobEngine.resultAt(time, sensitivityRatio), useAutoBasal)
+        val countPercentage = !atTheNormalPercentage
+        val iobTotal = totalMinusProfile(tsunamiIobEngine.resultAt(time, sensitivityRatio, countThePercentageInForce = countPercentage), useAutoBasal)
         val zeroTempStart = now + 60 * 1000L
         iobTotal.iobWithZeroTemp =
-            if (zeroTempStart < time) totalMinusProfile(tsunamiIobEngine.resultAt(time, sensitivityRatio, assumeZeroTempAfter = zeroTempStart), useAutoBasal)
+            if (zeroTempStart < time)
+                totalMinusProfile(
+                    tsunamiIobEngine.resultAt(time, sensitivityRatio, assumeZeroTempAfter = zeroTempStart, countThePercentageInForce = countPercentage), useAutoBasal
+                )
             else iobTotal.copy()
         return iobTotal
     }

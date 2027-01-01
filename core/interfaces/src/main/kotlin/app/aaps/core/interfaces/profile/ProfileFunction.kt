@@ -44,6 +44,17 @@ interface ProfileFunction {
     fun getProfile(time: Long): Profile?
 
     /**
+     * The profile every computation over time reads: the one in force now ([getProfile]), with its profile switch
+     * percentage divided back out, read at [time]'s time of day. The insulin on board, the deviations, the carbs on
+     * board, the activity curve and the graphs are worked out with it, so that a profile edited, switched or run at a
+     * percentage leaves what the past is worked out with as it is: what the body needs on any day is what today's
+     * profile says it is. The loop doses on [getProfile] as before, the percentage in force and all, and Autotune,
+     * the history screens, the statistics and the uploads read the profile that was really in force then.
+     * Null only when no profile is set at all; with none in force now, the profile in force at [time].
+     */
+    fun getPlainProfile(time: Long): Profile?
+
+    /**
      * Get requested profile by user (profile must not be active yet)
      *
      * @return ProfileSwitch if exists

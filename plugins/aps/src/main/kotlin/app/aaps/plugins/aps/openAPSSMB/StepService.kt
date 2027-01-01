@@ -222,6 +222,13 @@ object StepService : SensorEventListener {
         return stepsMap.entries.sumOf { if (it.key > after) it.value else 0 }
     }
 
+    /**
+     * The first minute held that has steps, the phone's or the watch's, null if none: the minutes are kept in memory,
+     * since the app started and for a day at least, so what lies before it is not known here.
+     */
+    @Synchronized
+    fun firstMinute(fromWatch: Boolean = false): Long? = (if (fromWatch) watchMinutesMap else minutesMap).keys.minOrNull()
+
     /** The completed minutes after [afterMinute] that have steps, as (minute, steps), oldest first: the phone's, or the watch's. */
     @Synchronized
     fun completedMinutesAfter(afterMinute: Long, fromWatch: Boolean = false, timeMs: Long = System.currentTimeMillis()): List<Pair<Long, Int>> {

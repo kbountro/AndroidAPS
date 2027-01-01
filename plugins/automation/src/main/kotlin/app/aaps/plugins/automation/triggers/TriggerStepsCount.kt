@@ -28,13 +28,13 @@ class TriggerStepsCount(injector: HasAndroidInjector) : Trigger(injector) {
             return true
         }
 
-        
-        // Steps count entries update every 1-1.5 minutes on my watch,
-        // so we must get some entries from the last 5 minutes.
-        val start = dateUtil.now() - 1 * 60 * 1000L     // if longer ago then older data are picked
+        // Steps count entries update every 1-1.5 minutes on a watch, and with each loop run (5 minutes) from the phone,
+        // so we must get some entries from the last 5 minutes. They come oldest first, and the newest is the one to go
+        // by: a longer look-back only adds older ones before it.
+        val start = dateUtil.now() - 5 * 60 * 1000L
         val measurements = persistenceLayer.getStepsCountFromTime(start)
         aapsLogger.info(LTag.AUTOMATION, "Steps count measurement content is - ${measurements}")
-        val lastSC = measurements.lastOrNull { true }   //it.duration == 0L }  //measurementDuration.value.toInt() * 60 * 1000L }
+        val lastSC = measurements.lastOrNull()
         if (lastSC == null) {
             aapsLogger.info(LTag.AUTOMATION, "No steps count measurements available - ${friendlyDescription()}")
             return false

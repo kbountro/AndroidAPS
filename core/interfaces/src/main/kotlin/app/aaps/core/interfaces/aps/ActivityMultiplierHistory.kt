@@ -25,4 +25,12 @@ interface ActivityMultiplierHistory {
      * before then holds up to then.
      */
     fun replace(runs: List<Pair<Long, Double>>)
+
+    /**
+     * Adds [runs], oldest first, for the time before what is recorded: those from the first recorded run on are left out,
+     * so that what the loop itself recorded always stays, and the last of them holds no further than that run. For the
+     * two days of an install whose preferences hold no record of their own, worked out from the stored step counts, so
+     * that the insulin engine counts the basal delivered then against the rate the loop knew rather than the profile's.
+     */
+    fun addEarlier(runs: List<Pair<Long, Double>>)
 }

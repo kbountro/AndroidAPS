@@ -161,4 +161,46 @@ class ActivityMultiplierHistoryImplTest : TestBase() {
         assertThat(h.multiplierAt(t0 + min)).isEqualTo(1.0)
         assertThat(h.multiplierAt(t0 + 49 * 60 * min)).isEqualTo(0.7)
     }
+
+    @Test
+    fun earlierRunsFillOnlyTheTimeBeforeWhatIsRecorded() {
+        val h = history()
+        // the loop's own record: a stretch from t0 on
+        h.record(t0, 0.9)
+        h.record(t0 + 5 * min, 0.9)
+        // worked out from the step counts for the two days before it, the last of them running up to that stretch
+        h.addEarlier(listOf(t0 - 60 * min to 1.0, t0 - 55 * min to 0.8, t0 - 50 * min to 0.8, t0 - 10 * min to 0.7, t0 + min to 0.5))
+        assertThat(h.multiplierAt(t0 - 56 * min)).isEqualTo(1.0)
+        assertThat(h.multiplierAt(t0 - 55 * min)).isEqualTo(0.8)
+        assertThat(h.multiplierAt(t0 - 50 * min)).isEqualTo(0.8)
+        assertThat(h.multiplierAt(t0 - 30 * min)).isEqualTo(0.8)   // the 0.8 stretch holds 30 minutes past its last run
+        assertThat(h.multiplierAt(t0 - 15 * min)).isEqualTo(1.0)   // and no further, the next run being 5 minutes away
+        assertThat(h.multiplierAt(t0 - 10 * min)).isEqualTo(0.7)
+        // what the loop recorded stays, and the earlier runs never reach into it
+        assertThat(h.multiplierAt(t0 - 1)).isEqualTo(0.7)
+        assertThat(h.multiplierAt(t0)).isEqualTo(0.9)
+        assertThat(h.multiplierAt(t0 + 5 * min)).isEqualTo(0.9)
+        // and all of it survives a restart, in order and without overlapping
+        val reloaded = history()
+        assertThat(reloaded.multiplierAt(t0 - 55 * min)).isEqualTo(0.8)
+        assertThat(reloaded.multiplierAt(t0 - 10 * min)).isEqualTo(0.7)
+        assertThat(reloaded.multiplierAt(t0)).isEqualTo(0.9)
+    }
+
+    @Test
+    fun earlierRunsOnTheirOwnFillTheWholeTime() {
+        // nothing recorded, as after an install: they all count, and the last one holds for its 30 minutes
+        val h = history()
+        h.addEarlier(listOf(t0 to 1.0, t0 + 5 * min to 0.95, t0 + 10 * min to 0.95))
+        assertThat(h.multiplierAt(t0)).isEqualTo(1.0)
+        assertThat(h.multiplierAt(t0 + 5 * min)).isEqualTo(0.95)
+        assertThat(h.multiplierAt(t0 + 39 * min)).isEqualTo(0.95)
+        assertThat(h.multiplierAt(t0 + 41 * min)).isEqualTo(1.0)
+        // a run the loop records after them carries on from there
+        h.record(t0 + 15 * min, 0.95)
+        assertThat(h.multiplierAt(t0 + 44 * min)).isEqualTo(0.95)
+        // nothing to add changes nothing
+        h.addEarlier(emptyList())
+        assertThat(h.multiplierAt(t0 + 5 * min)).isEqualTo(0.95)
+    }
 }

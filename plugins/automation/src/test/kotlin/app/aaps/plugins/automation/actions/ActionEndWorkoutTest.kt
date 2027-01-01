@@ -1,6 +1,7 @@
 package app.aaps.plugins.automation.actions
 
 import app.aaps.core.interfaces.aps.ActivityWorkout
+import app.aaps.core.interfaces.aps.ActivityWorkouts
 import app.aaps.core.interfaces.queue.Callback
 import app.aaps.core.keys.StringNonKey
 import app.aaps.plugins.automation.R
@@ -47,6 +48,18 @@ class ActionEndWorkoutTest : ActionsTestBase() {
             }
         })
         verify(preferences).put(StringNonKey.ActivityWorkout, ActivityWorkout(now - 30 * 60_000L, now, 1.0).encode())
+    }
+
+    @Test fun keepsTheWorkoutsBeforeTheOneItEnds() {
+        val earlier = ActivityWorkout(now - 5 * 60 * 60_000L, now - 4 * 60 * 60_000L, 0.8)
+        val running = ActivityWorkout(now - 30 * 60_000L, now + 60 * 60_000L, 1.0)
+        whenever(preferences.get(StringNonKey.ActivityWorkout)).thenReturn(ActivityWorkouts(listOf(earlier, running)).encode())
+        sut.doAction(object : Callback() {
+            override fun run() {
+                assertThat(result.success).isTrue()
+            }
+        })
+        verify(preferences).put(StringNonKey.ActivityWorkout, ActivityWorkouts(listOf(earlier, running.copy(end = now))).encode())
     }
 
     @Test fun withNoWorkoutRunningChangesNothing() {

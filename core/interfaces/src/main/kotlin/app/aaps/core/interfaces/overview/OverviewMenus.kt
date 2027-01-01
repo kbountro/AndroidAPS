@@ -27,6 +27,7 @@ interface OverviewMenus {
         PP_ISF,
         DUR_ISF,
         ACT_CURVE,
+        ACT_ISF,
     }
 
     val setting: List<Array<Boolean>>

@@ -19,10 +19,22 @@ interface TsunamiIobEngine {
     fun resetCache()
 
     /**
+     * The generation of the results served right now, raised by every [resetCache]. Anything that keeps a result of
+     * its own must keep this number with it and drop what it kept when the number has moved on: the history, the
+     * profile every minute is counted against, or a setting of the model may have changed since.
+     */
+    val resultVersion: Int
+
+    /**
      * Aggregated bolus/basal totals at [toTime] for the given autosens/exercise [sensitivityRatio].
      * [assumeZeroTempAfter] lets callers project a hypothetical zero temp basal from that point on.
      */
-    fun resultAt(toTime: Long, sensitivityRatio: Double, assumeZeroTempAfter: Long = Long.MAX_VALUE): TsunamiIobResult
+    fun resultAt(
+        toTime: Long,
+        sensitivityRatio: Double,
+        assumeZeroTempAfter: Long = Long.MAX_VALUE,
+        countThePercentageInForce: Boolean = true
+    ): TsunamiIobResult
 
     fun calculateIobFromBolusToTime(toTime: Long): IobTotal
     fun calculateAbsoluteIobFromBaseBasals(toTime: Long): IobTotal
