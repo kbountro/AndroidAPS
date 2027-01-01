@@ -492,8 +492,9 @@ boost.
 
 The history browser is counted against the plain profile's own rate at all times, whether a percentage runs or
 not, so a window it shows stays what it is however the percentage stands
-(TsunamiAwareIobCobCalculator.atTheNormalPercentage). The insulin on board tile's dialog names the rate the
-basal is being counted against, so which of the two is in force can be read off the screen.
+(TsunamiAwareIobCobCalculator.atTheNormalPercentage); a sick day's factor counts there as it does here. The
+insulin on board tile's dialog names the rate the basal is being counted against, so which of the two is in
+force can be read off the screen.
 
 The Lyumjev Compartment Model keeps the two apart minute by minute, delivered rate and baseline rate. The
 stock calculator the other insulin models use is given the plain profile throughout, which is exact for temp
@@ -540,11 +541,13 @@ on a pump set to skip neutral temps (Medtronic's setting), while a sick day runs
 effort part takes up the same glucose, and is worth more insulin while a sick day divides the ISF, as a
 profile switch percentage has it.
 
-The Lyumjev Compartment Model counts the factor in the profile baseline while the sick day runs, which a
-profile switch percentage is not: a sick day is a statement that the body's own need has changed, so it
-moves the baseline, while a percentage is insulin given on top of an unchanged need. So the extra basal
-the loop gives for a sick day is not insulin on board, and once it has been switched off, the insulin it
-added and is still on board is. A new percentage set while
+The Lyumjev Compartment Model counts the factor in the profile baseline while the sick day runs, as it
+counts a profile switch percentage in force: the extra basal the loop gives for a sick day is not insulin
+on board while it runs, and once it has been switched off, the insulin it added and is still on board is.
+The history browser is where the two part - it counts a percentage against the plain profile whether one
+runs or not, while a sick day's factor counts there as it does in the running app - since a sick day is a
+statement that the body's own need has changed, while a percentage is insulin given on top of the need the
+profile states. A new percentage set while
 the sick day runs starts a sick day at it that follows the one before, and the two make one sick period,
 over which the factor in force counts: changing the percentage does not turn what was given before into
 insulin on board. Raised, the earlier hours fall short of the new need and show as negative insulin on
