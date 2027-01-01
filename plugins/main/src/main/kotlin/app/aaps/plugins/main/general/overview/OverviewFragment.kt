@@ -1046,16 +1046,17 @@ class OverviewFragment : DaggerFragment(), View.OnClickListener, OnLongClickList
     }
 
     /**
-     * The two basal rates the net basal insulin on board is the difference of: the plain profile's rate, which every
-     * computation over time is counted against (ProfileFunction.getPlainProfile), and the rate the pump runs, which is
-     * the profile switch in force with its percentage. They are the same rate while no percentage runs and the profile
-     * has not changed; a percentage, or a profile changed and switched to since, is the gap between them.
+     * The rate the net basal insulin on board is counted against: the rate in force while a profile switch percentage
+     * runs, which is why the basal it adds is not insulin on board while it runs, and the plain profile's own rate
+     * otherwise (ProfileFunction.getPlainProfile), which the minutes of a percentage fall back to the moment it ends.
      */
     private fun baselineText(): String? {
         val now = dateUtil.now()
         val plain = profileFunction.getPlainProfile(now)?.getBasal(now) ?: return null
-        val inForce = profileFunction.getProfile(now)?.getBasal(now) ?: return null
-        return rh.gs(R.string.iob_baseline_dialog, plain, inForce)
+        val inForce = profileFunction.getProfile(now) ?: return null
+        val percentage = (inForce as? ProfileSealed.EPS)?.value?.originalPercentage ?: 100
+        return if (percentage == 100) rh.gs(R.string.iob_baseline_dialog, plain)
+        else rh.gs(R.string.iob_baseline_percentage_dialog, inForce.getBasal(now), plain, percentage)
     }
 
     private fun iobDialogText(): String {

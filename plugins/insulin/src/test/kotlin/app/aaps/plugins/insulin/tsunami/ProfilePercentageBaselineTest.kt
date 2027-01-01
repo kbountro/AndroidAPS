@@ -37,10 +37,12 @@ import org.mockito.kotlin.whenever
 /**
  * Profile switch percentages, and a profile changed since, in the profile baseline of the Traffic Jam engine
  * ([TsunamiIobEngineImpl]). The pump delivers the rate in force then (ProfileFunction.getProfile), while the baseline
- * is the plain profile's rate, the one in force now without its percentage (ProfileFunction.getPlainProfile): a
- * percentage counts exactly as a temp basal at its rate, while it runs as well as after, so the insulin it adds and is
- * still on board is IOB and the insulin it withholds negative IOB. A 1 U/h plain profile unless said otherwise, a
- * switch from 2 to 4 hours, a settled site, a CGM lag of 8 minutes and the defaults otherwise.
+ * is the plain profile's rate, the one in force now without its percentage (ProfileFunction.getPlainProfile), so a
+ * profile changed or switched to since counts exactly as a temp basal at the rate that ran. A percentage in force now
+ * is the exception: over the whole period it runs the baseline is the rate it runs at, so it adds no insulin on board
+ * while it runs, and the moment it is over every one of those minutes counts against the plain profile again, the past
+ * included. The history browser asks without that exception (countThePercentageInForce false). A 1 U/h plain profile
+ * unless said otherwise, a switch from 2 to 4 hours, a settled site, a CGM lag of 8 minutes and the defaults otherwise.
  */
 class ProfilePercentageBaselineTest {
 
@@ -109,6 +111,14 @@ class ProfilePercentageBaselineTest {
         }
         whenever(persistenceLayer.getExtendedBolusesStartingFromTimeToTime(any(), any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getTherapyEventDataFromTime(any(), any<TE.Type>(), any())).thenReturn(emptyList())
+        // the switch records: the percentage in force at the time asked for, stamped at the minute that percentage started
+        whenever(persistenceLayer.getEffectiveProfileSwitchActiveAt(any())).thenAnswer { invocation ->
+            val time = invocation.getArgument<Long>(0)
+            val percentage = percentageAt(time)
+            var from = time - time % minute
+            while (from > start - 24 * hour && percentageAt(from - minute) == percentage) from -= minute
+            profileRecord(percentage).copy(timestamp = from)
+        }
         val profiles = HashMap<Int, Profile>()
         val profileFunction = mock<ProfileFunction>()
         whenever(profileFunction.getProfile(any<Long>())).thenAnswer { invocation ->
@@ -208,19 +218,33 @@ class ProfilePercentageBaselineTest {
     }
 
     @Test
-    fun aBoostCountsAsATempBasalAtItsRateWhileItRunsAndAfter() {
+    fun whileAPercentageRunsItAddsNoNetBasalIob() {
+        // Now is an hour into a 150% switch with no end set: the basal it adds is the need the percentage states, so
+        // none of it is insulin on board - not the minutes it has run, not now, and not the minutes ahead, since the
+        // pump goes on delivering that rate.
+        val now = switchStart + hour
+        val ahead = run({ time -> if (time >= switchStart) 150 else 100 }, now = now, times = (-12..24).map { now + it * 5 * minute })
+        ahead.forEach { assertNoNetBasal(it) }
+    }
+
+    @Test
+    fun onceABoostIsOverItCountsAsATempBasalAtItsRateFromItsFirstMinuteOn() {
+        // The same switch, over by now: every minute of it counts against the plain profile again, the past included,
+        // so it is that temp basal at every point in time.
         val boost = run(switchTo(150))
         val temp = run({ 100 }, tempOverTheSwitch(1.5))
-        // the baseline never holds the percentage, so the switch is that temp basal at every point in time
         for (i in boost.indices) assertSameResults(boost[i], temp[i])
-        // the insulin it adds is on board as it goes in, and of the 1 U it added, 0.65 U is left when it ends
+        // the insulin it added is on board, and of the 1 U it added, 0.65 U is left when it ended
         assertThat(boost[36].basalNetTotal.iob).isGreaterThan(0.0)
         assertThat(boost[48].basalNetTotal.iob).isWithin(0.005).of(0.65)
         assertThat(boost[60].basalNetTotal.iob).isWithin(0.005).of(0.31)
     }
 
     @Test
-    fun aCutCountsAsATempBasalAtItsRateWhileItRunsAndAfter() {
+    fun aCutIsNegativeNetBasalIobOnlyOnceItIsOver() {
+        val now = switchStart + hour
+        run({ time -> if (time >= switchStart) 50 else 100 }, now = now, times = (-12..24).map { now + it * 5 * minute })
+            .forEach { assertNoNetBasal(it) }
         val cut = run(switchTo(50))
         val temp = run({ 100 }, tempOverTheSwitch(0.5))
         for (i in cut.indices) assertSameResults(cut[i], temp[i])
@@ -229,24 +253,33 @@ class ProfilePercentageBaselineTest {
     }
 
     @Test
-    fun theForecastCountsThePercentageInForce() {
-        // Now is an hour into a 150% switch with no end set: the insulin it has added is on board, and the minutes
-        // ahead add more, since the pump goes on delivering the switch's rate.
-        val now = switchStart + hour
-        val ahead = run({ time -> if (time >= switchStart) 150 else 100 }, now = now, times = (-12..24).map { now + it * 5 * minute })
-        assertNoNetBasal(ahead[0])                                       // the minute the switch starts
-        assertThat(ahead[12].basalNetTotal.iob).isGreaterThan(0.0)        // an hour in
-        assertThat(ahead[36].basalNetTotal.iob).isGreaterThan(ahead[12].basalNetTotal.iob)  // and 2 hours ahead
+    fun oneProfilePercentageAfterAnotherCountsAsOnePeriod() {
+        // 150% from 2 to 4 hours and 130% from then on, an hour into the 130%: a percentage is still in force, so no
+        // minute of the period is insulin on board, the 150% hours included.
+        val chain = { time: Long -> if (time < switchStart) 100 else if (time < switchEnd) 150 else 130 }
+        run(chain, now = switchEnd + hour).forEach { assertNoNetBasal(it) }
+        // and back at 100% from 6 hours on: every minute of the period counts at the rate it ran, the 150% hours as
+        // that temp basal and the 130% hours above it
+        val over = run({ time -> if (time < switchStart) 100 else if (time < switchEnd) 150 else if (time < start + 6 * hour) 130 else 100 })
+        val temp = run({ 100 }, tempOverTheSwitch(1.5))
+        for (i in 0..47) assertSameResults(over[i], temp[i])
+        for (i in 49..120) assertThat(over[i].basalNetTotal.iob).isGreaterThan(temp[i].basalNetTotal.iob)
     }
 
     @Test
-    fun oneProfilePercentageAfterAnotherEachCountsAtItsOwnRate() {
-        // 150% from 2 to 4 hours, then 130% with no end: each counts as a temp basal at its rate throughout, so the
-        // first two hours match that temp basal and the hours after hold the 130% as well.
-        val switches = run({ time -> if (time < switchStart) 100 else if (time < switchEnd) 150 else 130 })
-        val temp = run({ 100 }, tempOverTheSwitch(1.5))
-        for (i in 0..47) assertSameResults(switches[i], temp[i])
-        for (i in 49..120) assertThat(switches[i].basalNetTotal.iob).isGreaterThan(temp[i].basalNetTotal.iob)
+    fun theHistoryBrowserCountsAgainstTheProfilesOwnRateWhileAPercentageRuns() {
+        // The same 150% switch running now, asked for as the history browser asks: every minute counts against the
+        // plain profile, so what it shows is the same before and after the switch ends, while the running app's own
+        // results hold no insulin on board from it until it is over.
+        val now = switchStart + hour
+        val times = (-12..12).map { now + it * 5 * minute }
+        val multipliers = mock<ActivityMultiplierHistory>()
+        whenever(multipliers.multiplierAt(any())).thenReturn(1.0)
+        val engine = engine({ time -> if (time >= switchStart) 150 else 100 }, emptyList(), multipliers, Observable.never(), now)
+        times.map { engine.resultAt(it, 1.0) }.forEach { assertNoNetBasal(it) }
+        val browser = times.map { engine.resultAt(it, 1.0, countThePercentageInForce = false) }
+        assertThat(browser.first().basalNetTotal.iob).isWithin(1e-9).of(0.0)
+        assertThat(browser.last().basalNetTotal.iob).isGreaterThan(0.0)
     }
 
     @Test

@@ -29,7 +29,12 @@ interface TsunamiIobEngine {
      * Aggregated bolus/basal totals at [toTime] for the given autosens/exercise [sensitivityRatio].
      * [assumeZeroTempAfter] lets callers project a hypothetical zero temp basal from that point on.
      */
-    fun resultAt(toTime: Long, sensitivityRatio: Double, assumeZeroTempAfter: Long = Long.MAX_VALUE): TsunamiIobResult
+    fun resultAt(
+        toTime: Long,
+        sensitivityRatio: Double,
+        assumeZeroTempAfter: Long = Long.MAX_VALUE,
+        countThePercentageInForce: Boolean = true
+    ): TsunamiIobResult
 
     fun calculateIobFromBolusToTime(toTime: Long): IobTotal
     fun calculateAbsoluteIobFromBaseBasals(toTime: Long): IobTotal

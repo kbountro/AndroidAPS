@@ -1,6 +1,7 @@
 package app.aaps.plugins.insulin.tsunami
 
 import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.EPS
 import app.aaps.core.data.model.EB
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
@@ -14,6 +15,7 @@ import app.aaps.core.interfaces.insulin.TsunamiIobResult
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventNewHistoryData
 import app.aaps.core.interfaces.rx.events.EventTherapyEventChange
@@ -92,7 +94,7 @@ class TsunamiIobEngineImpl @Inject constructor(
         disposable += rxBus.toObservable(EventTherapyEventChange::class.java).subscribe({ resetCache() }, { resetCache() })
     }
 
-    private data class ResultCacheKey(val time: Long, val sensitivityRatio: Double, val assumeZeroTempAfter: Long)
+    private data class ResultCacheKey(val time: Long, val sensitivityRatio: Double, val assumeZeroTempAfter: Long, val countThePercentageInForce: Boolean)
 
     // How often each of the 8 last offsets past the whole minute has been requested: the SMB IOB array asks
     // 95 times in a row for times sharing one (now, now + 5 min, ... and the same with a zero temp), which pays
@@ -119,6 +121,41 @@ class TsunamiIobEngineImpl @Inject constructor(
         get() = activePlugin.activeInsulin.id.value == Insulin.InsulinType.OREF_LYUMJEV_U100_TRAFFIC_JAM.value
 
     override val resultVersion: Int get() = synchronized(engineLock) { cacheVersion }
+
+    private var percentageFromVersion = -1
+    private var percentageFromMinute = 0L
+    private var percentageFromValue = Long.MAX_VALUE
+
+    /**
+     * When the profile switch percentage in force now started: the first of the switches with a percentage that follow
+     * each other up to it. Long.MAX_VALUE when none is in force, which is when every minute counts against the plain
+     * profile again. Read once per cache generation and minute - the walk is a few indexed reads of the switch records,
+     * while a loop run asks for a result a hundred times over.
+     */
+    private fun runningPercentageFrom(now: Long): Long {
+        val minute = now / 60000L
+        synchronized(engineLock) {
+            if (percentageFromVersion == cacheVersion && percentageFromMinute == minute) return percentageFromValue
+        }
+        var from = Long.MAX_VALUE
+        val running = persistenceLayer.getEffectiveProfileSwitchActiveAt(now)
+        if (running != null && running.originalPercentage != 100) {
+            var first: EPS = running
+            var guard = 0
+            while (guard++ < 100) {
+                val previous = persistenceLayer.getEffectiveProfileSwitchActiveAt(first.timestamp - 1) ?: break
+                if (previous.originalPercentage == 100 || previous.timestamp >= first.timestamp) break
+                first = previous
+            }
+            from = first.timestamp
+        }
+        synchronized(engineLock) {
+            percentageFromVersion = cacheVersion
+            percentageFromMinute = minute
+            percentageFromValue = from
+        }
+        return from
+    }
 
     override fun resetCache() {
         synchronized(engineLock) {
@@ -193,7 +230,8 @@ class TsunamiIobEngineImpl @Inject constructor(
             // there is nothing the pump can have run but what the baseline says.
             val baseline = profileFunction.getPlainProfile(minute) ?: return null
             val delivered = profileFunction.getProfile(minute) ?: baseline
-            return MinuteBasal(delivered, delivered.getBasal(minute), baseline.getBasal(minute))
+            val percentage = (delivered as? ProfileSealed.EPS)?.value?.originalPercentage ?: 100
+            return MinuteBasal(delivered, delivered.getBasal(minute), baseline.getBasal(minute), percentage)
         }
 
         /** The first index whose key is at least [key], in a list sorted by it. */
@@ -211,9 +249,10 @@ class TsunamiIobEngineImpl @Inject constructor(
     /**
      * A minute's basal rates: [rate], which the pump ran then, and [baseline], which the plain profile asks for at that
      * time of day (ProfileFunction.getPlainProfile). [profile] is the one in force then, which a temp basal given as a
-     * percentage is a percentage of.
+     * percentage is a percentage of, and [percentage] its profile switch percentage, which counts in the baseline while
+     * that percentage is still in force (step 4).
      */
-    private class MinuteBasal(val profile: Profile, val rate: Double, val baseline: Double)
+    private class MinuteBasal(val profile: Profile, val rate: Double, val baseline: Double, val percentage: Int)
     private object NoProfile
 
     /**
@@ -261,8 +300,8 @@ class TsunamiIobEngineImpl @Inject constructor(
     override fun calculateNetBasalAuto(toTime: Long, sensitivityRatio: Double): IobTotal =
         resultAt(toTime, sensitivityRatio).basalNetAutoTotal
 
-    override fun resultAt(toTime: Long, sensitivityRatio: Double, assumeZeroTempAfter: Long): TsunamiIobResult {
-        val key = ResultCacheKey(toTime, sensitivityRatio, assumeZeroTempAfter)
+    override fun resultAt(toTime: Long, sensitivityRatio: Double, assumeZeroTempAfter: Long, countThePercentageInForce: Boolean): TsunamiIobResult {
+        val key = ResultCacheKey(toTime, sensitivityRatio, assumeZeroTempAfter, countThePercentageInForce)
 
         synchronized(engineLock) {
             resultCache[key]?.let { return it.copy() }
@@ -277,7 +316,7 @@ class TsunamiIobEngineImpl @Inject constructor(
         // instead of their own, so their values depended on which request had come first.
         val startTime = toTime - DIA_HORIZON_MS
         val currentVersion = synchronized(engineLock) { cacheVersion }
-        val result = simulateDepotHistory(toTime, startTime, sensitivityRatio, assumeZeroTempAfter)
+        val result = simulateDepotHistory(toTime, startTime, sensitivityRatio, assumeZeroTempAfter, countThePercentageInForce)
         synchronized(engineLock) {
             if (currentVersion == cacheVersion) resultCache[key] = result
         }
@@ -313,7 +352,8 @@ class TsunamiIobEngineImpl @Inject constructor(
         requestedTime: Long,
         startTime: Long,
         sensitivityRatio: Double,
-        assumeZeroTempAfter: Long = Long.MAX_VALUE
+        assumeZeroTempAfter: Long = Long.MAX_VALUE,
+        countThePercentageInForce: Boolean = true
     ): TsunamiIobResult {
         val now = dateUtil.now()
         // Doses up to the first whole minute at or after requestedTime: the basal of the minute it falls in
@@ -334,9 +374,12 @@ class TsunamiIobEngineImpl @Inject constructor(
         )
 
         // The sick day that counts in the profile baseline is the one running at the requested time, or now for a time
-        // ahead (buildDoseEventTimeline, step 4). The profile switch percentage never counts there.
+        // ahead; the profile switch percentage that counts is the one in force NOW, over its whole period, so that the
+        // minutes of a percentage count against the rate it runs at while it runs and against the plain profile, past
+        // minutes included, the moment it is over (buildDoseEventTimeline, step 4).
         val timeline = buildDoseEventTimeline(
-            startTime, horizonTime, sensitivityRatio, boluses, records, isFakingTemps, assumeZeroTempAfter, now, min(requestedTime, now), pulses
+            startTime, horizonTime, sensitivityRatio, boluses, records, isFakingTemps, assumeZeroTempAfter, now, min(requestedTime, now),
+            if (countThePercentageInForce) runningPercentageFrom(now) else Long.MAX_VALUE, pulses
         )
 
         val divisor = preferences.get(DoubleKey.ApsAmaBolusSnoozeDivisor)
@@ -682,6 +725,7 @@ class TsunamiIobEngineImpl @Inject constructor(
         assumeZeroTempAfter: Long,
         currentNow: Long,
         percentageReference: Long,
+        percentageFrom: Long,
         pulses: BolusPulses
     ): List<DoseEvent> {
 
@@ -790,13 +834,20 @@ class TsunamiIobEngineImpl @Inject constructor(
                         }
                     }
 
-                    // 4. The profile baseline: the plain profile's own rate, which is the profile in force now with its
-                    // percentage divided back out, read at the minute's time of day, whatever profile or percentage was
-                    // in force then (ProfileFunction.getPlainProfile), while what the pump delivered above is the rate it
-                    // really ran. A percentage, and a profile since changed or switched, then counts exactly as a temp
-                    // basal at the rate it ran, while it runs as well as after: the insulin a switch above 100% adds is
-                    // insulin on board as it goes in, and the insulin one below 100% withholds is negative insulin on
-                    // board. The minutes ahead count it the same way, since the pump goes on delivering that rate.
+                    // 4. The profile baseline: the rate this minute's basal is counted against. It is the plain
+                    // profile's own rate - the profile in force now with its percentage divided back out, read at the
+                    // minute's time of day (ProfileFunction.getPlainProfile), whatever profile was in force then - while
+                    // what the pump delivered above is the rate it really ran, so a profile changed or switched to since
+                    // counts exactly as a temp basal at the rate it ran.
+                    // A profile switch percentage in force now is the exception: from the start of the period it runs
+                    // ([percentageFrom], back over the percentage switches that follow each other up to it) the baseline
+                    // is that rate times the percentage the minute ran at, which is the rate the pump runs, so while a
+                    // percentage runs it adds no insulin on board and one below 100% no negative insulin on board, and
+                    // the loop doses against the need the percentage states. The moment no percentage is in force any
+                    // more, every one of those minutes counts against the plain profile again, the past included: the
+                    // insulin a percentage above 100% added and that is still on board becomes insulin on board, and
+                    // decays from there. The history browser asks without it, so what it shows stays true to the
+                    // profile's own rate at all times.
                     // In a past minute in which AutoISF's activity monitor had the loop multiply the basal rate
                     // (ActivityMultiplierHistory: below 1 for activity, above 1 for inactivity), the baseline is that
                     // rate times the multiplier, now and later. It is the profile baseline, and the autosens-adjusted
@@ -810,7 +861,8 @@ class TsunamiIobEngineImpl @Inject constructor(
                     // Once the period has ended, its minutes count without it: the insulin it added and is still on
                     // board is insulin on board.
                     val sickFactor = if (bTime >= sickFrom && bTime < sickUntil) sickDay?.factor ?: 1.0 else 1.0
-                    val baseRate = minuteBasal.baseline * sickFactor
+                    val percentageFactor = if (bTime >= percentageFrom) minuteBasal.percentage / 100.0 else 1.0
+                    val baseRate = minuteBasal.baseline * percentageFactor * sickFactor
                     val activityMultiplier = if (bTime < currentNow) activityMultiplierHistory.multiplierAt(bTime) else 1.0
                     val basalRate = baseRate * activityMultiplier
                     val absAmt = absoluteRate * (durationMins / 60.0)

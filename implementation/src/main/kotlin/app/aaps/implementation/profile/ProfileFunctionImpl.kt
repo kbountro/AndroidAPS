@@ -151,12 +151,20 @@ class ProfileFunctionImpl @Inject constructor(
         val eps = (current as? ProfileSealed.EPS)?.value ?: return current
         synchronized(plainLock) {
             plainFrom?.let { if (it === eps || it.contentEqualsTo(eps)) return plain }
-            val record = withoutThePercentage(eps)
+        }
+        return rememberPlain(eps, current)
+    }
+
+    /** [eps] without its percentage, kept as what the computations read, and given back. [sealed] is [eps] itself as a profile. */
+    private fun rememberPlain(eps: EPS, sealed: Profile?): Profile {
+        val record = withoutThePercentage(eps)
+        val plainProfile = if (record === eps && sealed != null) sealed else ProfileSealed.EPS(record, activePlugin)
+        synchronized(plainLock) {
             plainFrom = eps
             plainRecord = record
-            plain = if (record === eps) current else ProfileSealed.EPS(record, activePlugin)
-            return plain
+            plain = plainProfile
         }
+        return plainProfile
     }
 
     /**
@@ -179,20 +187,26 @@ class ProfileFunctionImpl @Inject constructor(
      * Every computation over time reads the plain profile ([getPlainProfile]), so a switch to another profile, or to
      * one edited since, changes what the whole history is worked out with, not only the minutes from the switch on:
      * the insulin on board, the deviations, the carbs on board and the graphs are then all worked out again
-     * (EventNewHistoryData from 0). A switch that changes nothing but the percentage, or nothing but the time it was
-     * made, leaves the plain profile as it was and with it everything already worked out, so the minutes from the
-     * switch on are enough, which is what the switch's own event has the insulin on board do.
+     * (EventNewHistoryData from 0). A changed percentage does the same, since the basal of the minutes a percentage
+     * runs is counted against the rate it runs at and falls back to the plain profile's rate, past minutes included,
+     * the moment no percentage is in force (TsunamiIobEngineImpl, step 4). A switch that changes neither, such as the
+     * same profile applied again, leaves everything already worked out as it is.
      */
     private fun workOutHistoryAgainIfThePlainProfileChanged() {
-        val before = synchronized(plainLock) { plainRecord } ?: return
-        val after = persistenceLayer.getEffectiveProfileSwitchActiveAt(dateUtil.now())?.let { withoutThePercentage(it) } ?: return
-        val same = before.basalBlocks == after.basalBlocks &&
+        val known = synchronized(plainLock) { plainFrom?.let { raw -> plainRecord?.let { plain -> raw to plain } } } ?: return
+        val (rawBefore, before) = known
+        val rawAfter = persistenceLayer.getEffectiveProfileSwitchActiveAt(dateUtil.now()) ?: return
+        val after = withoutThePercentage(rawAfter)
+        val sameProfile = before.basalBlocks == after.basalBlocks &&
             before.isfBlocks == after.isfBlocks &&
             before.icBlocks == after.icBlocks &&
             before.targetBlocks == after.targetBlocks &&
             before.iCfg == after.iCfg
-        if (same) return
-        aapsLogger.debug(LTag.PROFILE, "Plain profile changed, the history is worked out again")
+        if (sameProfile && rawBefore.originalPercentage == rawAfter.originalPercentage) return
+        // what the computations read from here on, and with it every answer the cache holds for a time of that switch
+        synchronized(cache) { cache.clear() }
+        rememberPlain(rawAfter, null)
+        aapsLogger.debug(LTag.PROFILE, "Plain profile or percentage changed, the history is worked out again")
         rxBus.send(EventNewHistoryData(0, false))
     }
 

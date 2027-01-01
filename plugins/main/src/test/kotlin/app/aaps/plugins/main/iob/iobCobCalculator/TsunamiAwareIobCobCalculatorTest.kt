@@ -24,6 +24,8 @@ internal class TsunamiAwareIobCobCalculatorTest : TestBase() {
     private class FakeEngine : TsunamiIobEngine {
 
         var iob = 0.0
+        /** The baselines asked for, true where the percentage in force counts in them. */
+        val askedWith = mutableListOf<Boolean>()
         private var version = 0
 
         override val isActive: Boolean = true
@@ -32,14 +34,16 @@ internal class TsunamiAwareIobCobCalculatorTest : TestBase() {
             version++
         }
 
-        override fun resultAt(toTime: Long, sensitivityRatio: Double, assumeZeroTempAfter: Long): TsunamiIobResult =
-            TsunamiIobResult(
+        override fun resultAt(toTime: Long, sensitivityRatio: Double, assumeZeroTempAfter: Long, countThePercentageInForce: Boolean): TsunamiIobResult {
+            askedWith.add(countThePercentageInForce)
+            return TsunamiIobResult(
                 bolusTotal = IobTotal(toTime).also { it.iob = iob },
                 extBolusTotal = IobTotal(toTime),
                 profileBaselineTotal = IobTotal(toTime),
                 basalNetTotal = IobTotal(toTime),
                 basalNetAutoTotal = IobTotal(toTime)
             )
+        }
 
         override fun calculateIobFromBolusToTime(toTime: Long): IobTotal = IobTotal(toTime)
         override fun calculateAbsoluteIobFromBaseBasals(toTime: Long): IobTotal = IobTotal(toTime)
@@ -71,5 +75,26 @@ internal class TsunamiAwareIobCobCalculatorTest : TestBase() {
         // and the new generation is kept again
         engine.iob = 3.0
         assertThat(sut.calculateFromTreatmentsAndTemps(past, profile).iob).isWithin(1e-9).of(2.0)
+    }
+
+    @Test
+    fun theHistoryBrowsersCopyAsksForTheProfilesOwnRate() {
+        val ads = mock<AutosensDataStore>()
+        whenever(ads.roundUpTime(any())).thenAnswer { invocation -> invocation.getArgument<Long>(0) }
+        val plugin = mock<IobCobCalculatorPlugin>()
+        whenever(plugin.ads).thenReturn(ads)
+        val engine = FakeEngine()
+        val profile = mock<Profile>()
+
+        // the running app counts a profile switch percentage in force in the basal baseline
+        TsunamiAwareIobCobCalculator(plugin, engine, mock(), mock()).calculateFromTreatmentsAndTemps(past, profile)
+        assertThat(engine.askedWith).containsExactly(true)
+
+        // the history browser's own copy never does
+        engine.askedWith.clear()
+        TsunamiAwareIobCobCalculator(plugin, engine, mock(), mock())
+            .apply { atTheNormalPercentage = true }
+            .calculateFromTreatmentsAndTemps(past, profile)
+        assertThat(engine.askedWith).containsExactly(false)
     }
 }

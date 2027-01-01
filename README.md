@@ -451,10 +451,10 @@ subtracts so that it ends at 0 there.
 
 Everything worked out over time - the insulin on board, the deviations, the carbs on board, the activity
 curve and the graphs - is worked out as if the profile in force now had always been in force, without its
-profile switch percentage (the plain profile, ProfileFunction.getPlainProfile). A percentage, a profile
-edited in the editor and a switch to another profile all leave the past as it was worked out: what the body
-needs at a time of day is what today's profile says it needs, on any day. A time shift in force now shifts
-it as it shifts the profile.
+profile switch percentage (the plain profile, ProfileFunction.getPlainProfile). A profile edited in the
+editor and a switch to another profile leave the past as it was worked out: what the body needs at a time of
+day is what today's profile says it needs, on any day. A time shift in force now shifts it as it shifts the
+profile. What a percentage in force adds to this is below.
 
 What the pump really delivered is untouched: it ran the rate in force then, percentage and all, and that is
 the insulin counted as given. The difference between the two is insulin on board - positive where more was
@@ -467,28 +467,39 @@ When a switch brings in another profile, or the same one edited since, everythin
 from the start - the insulin on board, the deviations, the carbs on board and the graphs - since the whole history
 is now read with it. Everything that keeps a worked-out total of its own for a past time keeps the engine's result
 generation with it (TsunamiIobEngine.resultVersion) and drops it when the engine drops its own, so no past time can
-go on showing what it was first worked out as. A switch that changes the percentage alone, or that re-applies the same profile, leaves the
-plain profile as it was, so only the minutes from the switch on change, as before.
+go on showing what it was first worked out as. A changed percentage has the same done, since it moves the rate
+the minutes it runs are counted against; a switch that re-applies the same profile at the same percentage leaves
+everything already worked out as it is.
 
-A percentage therefore counts exactly as a temp basal at its rate on the plain profile: the insulin a switch
-above 100% adds is insulin on board as it goes in, and the insulin a switch below 100% withholds is negative
-insulin on board, which the loop makes up. The forecast's minutes ahead count it the same way, since the pump
-goes on delivering the switch's rate. On a 1 U/h profile, 150% for 2 hours adds 1 U: it shows as insulin on
-board as it is given, 0.65 U of it is left when the switch ends, and 0.31 U an hour later (settled site, CGM
-lag 8 minutes). Stock AAPS counts basal against the rate times the percentage in force at the time, so a
-switch's extra insulin never shows as IOB, not even after it has ended while that insulin is still acting.
+A profile switch percentage in force is the one thing counted in the basal baseline, over the whole period it
+runs and back over the percentage switches that follow each other up to it. Those minutes are counted against
+the rate the pump runs - the profile's own rate times the percentage - so while a percentage runs it leaves no
+insulin on board of its own: a boost is delivered as asked and the loop does not work against it, and a cut is
+not made up. The minutes ahead in the forecast count it the same way, since the pump goes on delivering that
+rate.
 
-What follows from this is worth knowing before raising a percentage: while the switch runs, the loop sees
-the extra insulin on board and doses less against it, so a boost partly works against itself, and a cut
-partly makes itself up. The alternative, counting the percentage in the baseline while it is in force, was
-tried (and is what stock AAPS does always): it delivers the boost as asked, but the loop is then blind to
-the extra insulin until the switch ends, when it appears in one step. The baseline being the body's own
-need rather than what the pump was told to give is the choice made here.
+The moment no percentage is in force any more, every one of those minutes counts against the plain profile
+again, now as well as in the past: the insulin a switch above 100% added and that is still acting becomes
+insulin on board in one step and decays from there, and the insulin a switch below 100% withheld becomes
+negative insulin on board, which the loop makes up. On a 1 U/h profile, 150% for 2 hours adds 1 U - none of it
+insulin on board while the switch runs, 0.65 U of it the moment the switch ends, 0.31 U an hour later (settled
+site, CGM lag 8 minutes). Stock AAPS counts basal against the rate times the percentage in force at the time,
+so a switch's extra insulin never shows as insulin on board, not even once it has ended while that insulin is
+still acting. The trade-off of counting it only while it runs is that the loop is blind to that insulin until
+the switch ends, when it appears in one step; counting it against the plain profile throughout, which is what
+the history browser does, is the other side of the same coin, and has the loop work partly against its own
+boost.
+
+The history browser is counted against the plain profile's own rate at all times, whether a percentage runs or
+not, so a window it shows stays what it is however the percentage stands
+(TsunamiAwareIobCobCalculator.atTheNormalPercentage). The insulin on board tile's dialog names the rate the
+basal is being counted against, so which of the two is in force can be read off the screen.
 
 The Lyumjev Compartment Model keeps the two apart minute by minute, delivered rate and baseline rate. The
-stock calculator the other insulin models use is given the plain profile as well, which is exact for temp
-basals in U/h; a temp basal given as a percentage of the pump's rate is taken as that percentage of the
-plain profile's rate, so a profile changed since moves it with the baseline.
+stock calculator the other insulin models use is given the plain profile throughout, which is exact for temp
+basals in U/h; there a percentage counts as a temp basal at its rate whether it runs or not, and a temp basal
+given as a percentage of the pump's rate is taken as that percentage of the plain profile's rate, so a profile
+changed since moves it with the baseline.
 
 ## Sick days
 

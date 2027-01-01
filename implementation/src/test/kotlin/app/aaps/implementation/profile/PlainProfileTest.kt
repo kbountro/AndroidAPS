@@ -109,21 +109,37 @@ internal class PlainProfileTest : TestBaseWithProfile() {
 
     @Test
     fun aSwitchToAnotherProfileHasTheHistoryWorkedOutAgain() {
-        val sut = profileFunction(150)
+        val sut = profileFunction(100)
         sut.getPlainProfile(fixedNow) // what the computations have been reading until now
         val workedOutAgainFrom = mutableListOf<Long>()
         val listening = rxBus.toObservable(EventNewHistoryData::class.java).subscribe { workedOutAgainFrom.add(it.oldDataTimestamp) }
 
-        // the same profile at another percentage: the plain profile is as it was, so what is worked out stands
-        inForceNow = current(80)
-        rxBus.send(EventEffectiveProfileSwitchChanged(fixedNow))
-        assertThat(workedOutAgainFrom).isEmpty()
-        assertThat(sut.getPlainProfile(fixedNow)!!.getBasal(fixedNow)).isWithin(1e-9).of(ProfileSealed.EPS(current(100), null).getBasal(fixedNow))
-
-        // another profile: everything over time is worked out again, from the start
+        // another profile at the same percentage: everything over time is worked out again, from the start
         inForceNow = before.copy(timestamp = fixedNow)
         rxBus.send(EventEffectiveProfileSwitchChanged(fixedNow))
         assertThat(workedOutAgainFrom).containsExactly(0L)
+        listening.dispose()
+    }
+
+    @Test
+    fun aChangedPercentageHasTheHistoryWorkedOutAgain() {
+        val sut = profileFunction(150)
+        sut.getPlainProfile(fixedNow)
+        val workedOutAgainFrom = mutableListOf<Long>()
+        val listening = rxBus.toObservable(EventNewHistoryData::class.java).subscribe { workedOutAgainFrom.add(it.oldDataTimestamp) }
+
+        // The same profile at another percentage: the basal of the minutes a percentage runs is counted against the
+        // rate it runs at and falls back to the profile's own rate, the past included, once it is over, so everything
+        // over time is worked out again - while the plain profile itself stays the profile's own rate.
+        inForceNow = current(80).copy(timestamp = fixedNow)
+        rxBus.send(EventEffectiveProfileSwitchChanged(fixedNow))
+        assertThat(workedOutAgainFrom).containsExactly(0L)
+        assertThat(sut.getPlainProfile(fixedNow)!!.getBasal(fixedNow)).isWithin(1e-9).of(ProfileSealed.EPS(current(100), null).getBasal(fixedNow))
+
+        // and that same switch once more, which changes nothing: what is worked out stands
+        workedOutAgainFrom.clear()
+        rxBus.send(EventEffectiveProfileSwitchChanged(fixedNow))
+        assertThat(workedOutAgainFrom).isEmpty()
         listening.dispose()
     }
 }
