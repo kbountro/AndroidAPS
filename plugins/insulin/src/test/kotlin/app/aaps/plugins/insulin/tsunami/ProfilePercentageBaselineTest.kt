@@ -267,6 +267,28 @@ class ProfilePercentageBaselineTest {
     }
 
     @Test
+    fun whenThePercentageGoesOffThePastIsWorkedOutAgainstTheProfilesOwnRate() {
+        // A 150% switch has been running since 2 hours in, and it is now an hour after the first two of them. While it
+        // runs, neither now nor an hour back holds any insulin on board of its own.
+        var off = false
+        val now = switchEnd + hour
+        val historyChanged = PublishSubject.create<EventNewHistoryData>()
+        val multipliers = mock<ActivityMultiplierHistory>()
+        whenever(multipliers.multiplierAt(any())).thenReturn(1.0)
+        val engine = engine({ time -> if (time >= switchStart && (!off || time < now)) 150 else 100 }, emptyList(), multipliers, historyChanged, now)
+        assertNoNetBasal(engine.resultAt(switchEnd, 1.0))
+        assertNoNetBasal(engine.resultAt(now, 1.0))
+
+        // Switched off now, which marks the history changed: the hours it ran count against the profile's own rate
+        // again, so the past reads as it would have without the switch - the 1 U its first two hours added leaves
+        // 0.65 U on board at the end of them - and what is still acting is insulin on board now.
+        off = true
+        historyChanged.onNext(EventNewHistoryData(0, false))
+        assertThat(engine.resultAt(switchEnd, 1.0).basalNetTotal.iob).isWithin(0.005).of(0.65)
+        assertThat(engine.resultAt(now, 1.0).basalNetTotal.iob).isGreaterThan(0.65)
+    }
+
+    @Test
     fun theHistoryBrowserCountsAgainstTheProfilesOwnRateWhileAPercentageRuns() {
         // The same 150% switch running now, asked for as the history browser asks: every minute counts against the
         // plain profile, so what it shows is the same before and after the switch ends, while the running app's own
